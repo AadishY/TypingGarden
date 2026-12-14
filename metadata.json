@@ -1,0 +1,6 @@
+{
+  "name": "Type Garden",
+  "description": "Interactive botanical typography studio where stems, leaves, and roses grow out of every letter you type.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

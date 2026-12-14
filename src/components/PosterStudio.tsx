@@ -1,0 +1,894 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { motion } from 'motion/react';
+import { ChevronDown, RefreshCw } from 'lucide-react';
+import {
+  type Butterfly,
+  type FallingPetal,
+  type GardenLetter,
+  type GardenSettings,
+  type PerchPoint,
+  addLetterToGarden,
+  createInitialGardenState,
+  cutStemsForNewGarden,
+} from '../engine/gardenLogic';
+import {
+  GlyphContourCache,
+  computeGardenLayout,
+} from '../engine/glyphSampler';
+import {
+  buildGardenSVG,
+  renderGardenFrame,
+} from '../engine/canvasRenderer';
+import { encodeAnimatedGif } from '../engine/gifEncoder';
+import {
+  FLOWER_STYLES,
+  FONT_OPTIONS,
+  MOTION_PRESETS,
+  PALETTES,
+  TEXT_STYLE_OPTIONS,
+  type FlowerStyle,
+  type FontFamilyId,
+  type GardenPalette,
+  type GlassThemeTokens,
+  type MotionPreset,
+  type TextRenderStyle,
+  getCanvasFont,
+} from '../engine/palettes';
+
+interface PosterStudioProps {
+  text: string;
+  onTextChange: (next: string) => void;
+  paletteIndex: number;
+  onPaletteChange: (idx: number) => void;
+  palette: GardenPalette;
+  glass: GlassThemeTokens;
+  settings: GardenSettings;
+  onSettingsChange: (patch: Partial<GardenSettings>) => void;
+}
+
+export function PosterStudio({
+  text,
+  onTextChange,
+  paletteIndex,
+  onPaletteChange,
+  palette,
+  glass,
+  settings,
+  onSettingsChange,
+}: PosterStudioProps) {
+  const [presetId, setPresetId] = useState<MotionPreset['id']>('breathe');
+  const [seed, setSeed] = useState(7);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [fontsExpanded, setFontsExpanded] = useState(false);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const contourCacheRef = useRef(new GlyphContourCache());
+  const lettersRef = useRef<GardenLetter[]>([]);
+  const fontSizeRef = useRef(155);
+  const perchesRef = useRef<PerchPoint[]>([]);
+
+  const activePreset = MOTION_PRESETS.find((p) => p.id === presetId) ?? MOTION_PRESETS[0];
+
+  const paletteRef = useRef(palette);
+  const settingsRef = useRef(settings);
+  const presetRef = useRef(activePreset);
+  const busyRef = useRef(false);
+  paletteRef.current = palette;
+  settingsRef.current = settings;
+  presetRef.current = activePreset;
+  busyRef.current = busy;
+
+  // Rebuild deterministic poster garden whenever words, seed, density, or flower style change
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+
+    const rebuild = () => {
+      const phrase = (text || 'in bloom').slice(0, 48);
+      let gState = createInitialGardenState();
+      const baseTime = 0;
+
+      for (const ch of phrase) {
+        if (ch === ' ') {
+          gState = cutStemsForNewGarden(gState, baseTime).state;
+        } else {
+          const anchors = contourCacheRef.current.getAnchors(
+            ch,
+            settingsRef.current.fontId,
+            settingsRef.current.italic
+          );
+          gState = addLetterToGarden(
+            gState,
+            ch,
+            anchors,
+            baseTime,
+            settingsRef.current,
+            seed
+          ).state;
+        }
+      }
+
+      // Reset recoil so poster layout sits crisp and centered
+      for (const l of gState.letters) {
+        l.recoilX = 0;
+        l.recoilY = 0;
+      }
+
+      const layout = computeGardenLayout(
+        ctx,
+        gState.letters,
+        1080,
+        1080,
+        true,
+        undefined,
+        undefined,
+        settingsRef.current.fontId,
+        settingsRef.current.italic
+      );
+      fontSizeRef.current = layout.fontSize;
+      lettersRef.current = gState.letters;
+    };
+
+    rebuild();
+
+    if (document.fonts) {
+      document.fonts
+        .load(getCanvasFont(140, settingsRef.current.fontId, settingsRef.current.italic))
+        .then(() => {
+          contourCacheRef.current.clear();
+          rebuild();
+        })
+        .catch(() => {});
+    }
+  }, [text, seed, settings.density, settings.flowerStyle, settings.fontId, settings.italic]);
+
+  const renderPosterPhase = (
+    targetCtx: CanvasRenderingContext2D,
+    size: number,
+    phase: number,
+    now: number,
+    preset: MotionPreset,
+    collectPerches = false
+  ) => {
+    const scale = size / 1080;
+    targetCtx.save();
+    targetCtx.scale(scale, scale);
+
+    // Compute orbiting light for 'reach' preset
+    let lightPos: { x: number; y: number } | null = null;
+    if (preset.id === 'reach') {
+      const theta = phase * Math.PI * 2;
+      lightPos = {
+        x: 540 + Math.cos(theta) * 350,
+        y: 440 + Math.sin(theta * 2) * 180,
+      };
+    }
+
+    // Compute swirling seamless-loop petals for 'drift' preset
+    const loopPetals: FallingPetal[] = [];
+    if (preset.id === 'drift') {
+      const pal = paletteRef.current;
+      for (let i = 0; i < 18; i++) {
+        const p = (phase + i / 18) % 1;
+        const xBase = ((i * 197 + 90) % 980) + 50;
+        loopPetals.push({
+          x: xBase + Math.sin(p * Math.PI * 2 + i) * 70,
+          y: -40 + p * 1160,
+          vx: 0,
+          vy: 0,
+          size: 9 + (i % 4) * 3.5,
+          rot: p * Math.PI * 4 + i,
+          vRot: 0,
+          flip: p * Math.PI * 6 + i * 0.7,
+          vFlip: 0,
+          alpha: Math.sin(p * Math.PI) * 0.9,
+          life: p * 100,
+          maxLife: 100,
+          color: pal.flower,
+          lineColor: pal.line,
+        });
+      }
+    }
+
+    // Compute looping butterfly visitor for 'visit' preset
+    const visitorFlies: Butterfly[] = [];
+    if (preset.id === 'visit' && perchesRef.current.length > 0) {
+      const perch = perchesRef.current[Math.floor(perchesRef.current.length * 0.55)];
+      let bx = -60;
+      let by = 240;
+      let flapPhase = phase * Math.PI * 46;
+      let angle = 0;
+
+      if (phase < 0.30) {
+        const t = phase / 0.30;
+        const ease = 1 - Math.pow(1 - t, 3);
+        bx = -70 + (perch.x + 70) * ease;
+        by = 220 + (perch.y - 220) * ease - Math.sin(t * Math.PI) * 90;
+        angle = Math.atan2(perch.y - 220, perch.x + 70);
+      } else if (phase < 0.72) {
+        bx = perch.x;
+        by = perch.y - perch.flowerSize * 0.3;
+        flapPhase = phase * Math.PI * 12;
+        angle = -0.35;
+      } else {
+        const t = (phase - 0.72) / 0.28;
+        const ease = t * t;
+        bx = perch.x + (1160 - perch.x) * ease;
+        by = perch.y - 260 * ease - Math.sin(t * Math.PI) * 60;
+        angle = -0.3;
+      }
+
+      visitorFlies.push({
+        id: 999,
+        x: bx,
+        y: by,
+        vx: 0,
+        vy: 0,
+        targetId: perch.id,
+        targetX: perch.x,
+        targetY: perch.y,
+        state: 'perch',
+        stateAt: 0,
+        flapPhase,
+        size: 22,
+        hueTint: paletteRef.current.line,
+        angle,
+      });
+    }
+
+    renderGardenFrame({
+      ctx: targetCtx,
+      width: 1080,
+      height: 1080,
+      now,
+      fontSize: fontSizeRef.current,
+      letters: lettersRef.current,
+      palette: paletteRef.current,
+      settings: settingsRef.current,
+      pointer: null,
+      petals: loopPetals,
+      motes: [],
+      sparks: [],
+      butterflies: visitorFlies,
+      posterMotion: {
+        preset: preset.id,
+        phase,
+        lightPos,
+      },
+      perchesOut: collectPerches ? perchesRef.current : undefined,
+      paintBackground: true,
+    });
+
+    targetCtx.restore();
+  };
+
+  // Continuous 1080x1080 loop renderer
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let yieldTimer = 0;
+    let disposed = false;
+    const startT = performance.now();
+    let prevT = startT;
+
+    const loop = (now: number) => {
+      if (disposed) return;
+      const turnaroundMs = now - prevT;
+      prevT = now;
+      if (busyRef.current) {
+        yieldTimer = window.setTimeout(() => {
+          if (!disposed) rafId = requestAnimationFrame(loop);
+        }, 80);
+        return;
+      }
+      const preset = presetRef.current;
+      const phase = ((now - startT) % preset.durationMs) / preset.durationMs;
+
+      renderPosterPhase(ctx, 1080, phase, now, preset, true);
+
+      if (turnaroundMs > 28) {
+        yieldTimer = window.setTimeout(() => {
+          if (!disposed) rafId = requestAnimationFrame(loop);
+        }, 36);
+      } else {
+        rafId = requestAnimationFrame(loop);
+      }
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      clearTimeout(yieldTimer);
+    };
+  }, []);
+
+  const downloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.style.display = 'none';
+    link.download = filename;
+    link.href = url;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  };
+
+  const exportPosterPNG = () => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const filename = `type-garden-poster-${seed}.png`;
+    if (cv.toBlob) {
+      cv.toBlob((blob) => {
+        if (blob && blob.size > 0) {
+          downloadBlob(blob, filename);
+          setStatus('Saved 1080 × 1080 PNG');
+        } else {
+          const link = document.createElement('a');
+          link.download = filename;
+          link.href = cv.toDataURL('image/png');
+          link.click();
+          setStatus('Saved 1080 × 1080 PNG');
+        }
+      }, 'image/png');
+    } else {
+      const link = document.createElement('a');
+      link.download = filename;
+      link.href = cv.toDataURL('image/png');
+      link.click();
+      setStatus('Saved 1080 × 1080 PNG');
+    }
+  };
+
+  const exportPosterSVG = () => {
+    const svg = buildGardenSVG(
+      1080,
+      1080,
+      fontSizeRef.current,
+      lettersRef.current,
+      palette,
+      settings,
+      performance.now()
+    );
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    downloadBlob(blob, `type-garden-poster-${seed}.svg`);
+    setStatus('Saved vector SVG');
+  };
+
+  const exportPosterGIF = async () => {
+    busyRef.current = true;
+    setBusy(true);
+    setStatus('Rendering smooth GIF frames…');
+    try {
+      const gifSize = 440;
+      const preset = presetRef.current;
+      // Silky 20 FPS (50ms/frame) seamless loop with frame-delta compression
+      const delayMs = 50;
+      const frameCount = Math.min(48, Math.max(36, Math.round(preset.durationMs / 100)));
+      const off = document.createElement('canvas');
+      off.width = gifSize;
+      off.height = gifSize;
+      const octx = off.getContext('2d', { willReadFrequently: true });
+      if (!octx) throw new Error('Canvas unavailable');
+
+      const frames: Uint8ClampedArray[] = [];
+      for (let i = 0; i < frameCount; i++) {
+        const phase = i / frameCount;
+        renderPosterPhase(octx, gifSize, phase, 1000 + i * delayMs, preset, false);
+        frames.push(octx.getImageData(0, 0, gifSize, gifSize).data);
+        if (i % 8 === 7) {
+          setStatus(`Rendering GIF ${Math.round(((i + 1) / frameCount) * 80)}%…`);
+          await new Promise((r) => window.setTimeout(r, 0));
+        }
+      }
+
+      setStatus('Compressing smooth 20fps GIF…');
+      await new Promise((r) => window.setTimeout(r, 0));
+
+      const bytes = encodeAnimatedGif({
+        width: gifSize,
+        height: gifSize,
+        frames,
+        delayMs,
+        palette: paletteRef.current,
+      });
+
+      const blob = new Blob([bytes.slice()], { type: 'image/gif' });
+      downloadBlob(blob, `type-garden-${preset.id}.gif`);
+      setStatus(`Exported ${gifSize} × ${gifSize} · 20fps GIF`);
+    } catch {
+      setStatus('Could not encode GIF loop');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const exportPosterVideo = async () => {
+    if (typeof MediaRecorder === 'undefined') {
+      setStatus('Video recording not supported in this browser');
+      return;
+    }
+
+    // Prefer fully compliant WebM codecs first on Chromium/Firefox, falling back to MP4 on Safari
+    const mimeCandidates = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+      'video/mp4;codecs=avc1.42E01E',
+      'video/mp4',
+    ];
+    const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+
+    const preset = presetRef.current;
+    const recSize = 720; // Crisp even dimensions for universal H.264 / VP8 / VP9 hardware compatibility
+    const recCanvas = document.createElement('canvas');
+    recCanvas.width = recSize;
+    recCanvas.height = recSize;
+    // Attach off-screen to DOM so Chromium's compositor flushes every painted frame to captureStream
+    recCanvas.style.position = 'fixed';
+    recCanvas.style.left = '-9999px';
+    recCanvas.style.top = '0';
+    recCanvas.style.width = '1px';
+    recCanvas.style.height = '1px';
+    recCanvas.style.opacity = '0.01';
+    recCanvas.style.pointerEvents = 'none';
+    document.body.appendChild(recCanvas);
+
+    const recCtx = recCanvas.getContext('2d');
+    if (!recCtx) {
+      document.body.removeChild(recCanvas);
+      setStatus('Canvas unavailable for video');
+      return;
+    }
+
+    busyRef.current = true;
+    setBusy(true);
+    setStatus(`Recording ${(preset.durationMs / 1000).toFixed(0)}s loop…`);
+
+    let stream: MediaStream | null = null;
+    try {
+      // Paint frame 0 before starting captureStream so the initial keyframe is always crisp
+      renderPosterPhase(recCtx, recSize, 0, 1000, preset, false);
+
+      stream = recCanvas.captureStream(30);
+      const videoTrack = stream.getVideoTracks()[0] as
+        | (MediaStreamTrack & { requestFrame?: () => void })
+        | undefined;
+      videoTrack?.requestFrame?.();
+
+      const recorderOptions: MediaRecorderOptions = mime
+        ? { mimeType: mime, videoBitsPerSecond: 6_000_000 }
+        : { videoBitsPerSecond: 6_000_000 };
+      const recorder = new MediaRecorder(stream, recorderOptions);
+      const chunks: Blob[] = [];
+
+      const stoppedPromise = new Promise<Blob>((resolve, reject) => {
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+        recorder.onerror = () => reject(new Error('MediaRecorder error'));
+        recorder.onstop = () => {
+          const finalType = recorder.mimeType || mime || 'video/webm';
+          const blob = new Blob(chunks, { type: finalType });
+          resolve(blob);
+        };
+      });
+
+      // Use a 250ms timeslice so encoded chunks stream steadily into memory
+      recorder.start(250);
+
+      const fps = 30;
+      const frameIntervalMs = 1000 / fps;
+      const totalFrames = Math.max(45, Math.round((preset.durationMs / 1000) * fps));
+
+      for (let f = 0; f <= totalFrames; f++) {
+        const phase = Math.min(0.999, f / totalFrames);
+        const virtualNow = 1000 + f * frameIntervalMs;
+        renderPosterPhase(recCtx, recSize, phase, virtualNow, preset, false);
+        videoTrack?.requestFrame?.();
+
+        if (f % 6 === 0) {
+          setStatus(`Recording loop ${Math.min(99, Math.round((f / totalFrames) * 100))}%…`);
+        }
+        await new Promise((r) => window.setTimeout(r, frameIntervalMs));
+      }
+
+      if (recorder.state === 'recording') {
+        try {
+          recorder.requestData();
+        } catch {
+          // Ignore browsers that disallow requestData right before stop
+        }
+        await new Promise((r) => window.setTimeout(r, 120));
+        recorder.stop();
+      }
+
+      const blob = await stoppedPromise;
+      if (!blob || blob.size < 512) {
+        throw new Error('Empty video buffer');
+      }
+
+      const actualMime = blob.type || mime || 'video/webm';
+      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+      downloadBlob(blob, `type-garden-${preset.id}.${ext}`);
+      setStatus(`Exported ${recSize} × ${recSize} ${ext.toUpperCase()} loop`);
+    } catch {
+      setStatus('Could not record video loop');
+    } finally {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      if (recCanvas.parentNode) {
+        recCanvas.parentNode.removeChild(recCanvas);
+      }
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const panelVars: CSSProperties = {
+    backgroundColor: glass.isLightBg ? 'rgba(255, 255, 255, 0.72)' : 'rgba(10, 10, 14, 0.74)',
+    borderColor: glass.border,
+    color: glass.textPrimary,
+    ['--glass-highlight' as string]: glass.highlight,
+    ['--glass-edge' as string]: glass.edge,
+    ['--glass-sheen-top' as string]: glass.sheenTop,
+    ['--glass-sheen-bottom' as string]: glass.sheenBottom,
+  };
+
+  return (
+    <motion.section
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.28 }}
+      aria-label="Poster studio"
+      className="fixed inset-0 z-20 flex flex-col overflow-y-auto md:grid md:grid-cols-[minmax(300px,356px)_minmax(0,1fr)] md:overflow-hidden"
+    >
+      {/* Left Liquid Glass Control Panel */}
+      <aside
+        className="order-2 flex flex-col gap-6 border-t p-6 backdrop-blur-2xl md:order-1 md:h-full md:overflow-y-auto md:border-t-0 md:border-r md:pt-16"
+        style={panelVars}
+      >
+        <div>
+          <h1 className="font-display text-3xl font-bold tracking-tight">Poster</h1>
+          <p className="mt-1 text-xs tracking-[0.04em]" style={{ color: glass.textMuted }}>
+            1080 × 1080 · {(activePreset.durationMs / 1000).toFixed(0)}s loop
+          </p>
+        </div>
+
+        {/* Words input */}
+        <div className="flex flex-col gap-2.5">
+          <label
+            htmlFor="poster-words"
+            className="text-xs tracking-[0.06em]"
+            style={{ color: glass.textMuted }}
+          >
+            Words
+          </label>
+          <input
+            id="poster-words"
+            type="text"
+            value={text}
+            onChange={(e) => onTextChange(e.target.value)}
+            spellCheck={false}
+            placeholder="in bloom"
+            className="font-display w-full rounded-xl border px-3.5 py-2.5 text-2xl font-bold outline-none transition-colors"
+            style={{
+              backgroundColor: glass.isLightBg ? 'rgba(255,255,255,0.65)' : 'rgba(0,0,0,0.5)',
+              borderColor: glass.border,
+              color: glass.textPrimary,
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setSeed((s) => s + 1)}
+            className="liquid-glass-button inline-flex w-fit cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs tracking-[0.04em]"
+            style={{
+              borderColor: glass.border,
+              backgroundColor: glass.surfaceHover,
+              color: glass.textPrimary,
+            }}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Regrow garden</span>
+          </button>
+        </div>
+
+        {/* Flower collection (13 Botanical & Doodle styles) */}
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+            <span>Flower collection</span>
+            <span className="text-[10.5px] opacity-80">{FLOWER_STYLES.length} styles</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {FLOWER_STYLES.map((st) => {
+              const active = settings.flowerStyle === st.id;
+              const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  data-active={active ? 'true' : 'false'}
+                  onClick={() => onSettingsChange({ flowerStyle: st.id as FlowerStyle })}
+                  className="liquid-glass-button cursor-pointer rounded-xl border px-2.5 py-1.5 text-center text-xs whitespace-nowrap"
+                  style={{
+                    borderColor: active ? glass.borderStrong : glass.border,
+                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    color: active ? activeText : glass.textPrimary,
+                  }}
+                >
+                  {st.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Typeface (Expandable Arrow Button for all 14 fonts) & 8 Letter Styles */}
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+              Typeface &amp; style
+            </span>
+            <button
+              type="button"
+              aria-expanded={fontsExpanded}
+              aria-label={fontsExpanded ? 'Show fewer fonts' : 'Show all fonts'}
+              onClick={() => setFontsExpanded((prev) => !prev)}
+              className="liquid-glass-button inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px]"
+              data-active={fontsExpanded ? 'true' : 'false'}
+              style={{
+                borderColor: fontsExpanded ? glass.borderStrong : glass.border,
+                backgroundColor: fontsExpanded ? glass.surfaceHover : 'transparent',
+                color: glass.textPrimary,
+              }}
+            >
+              <span>{fontsExpanded ? 'Less' : `All ${FONT_OPTIONS.length}`}</span>
+              <ChevronDown
+                className="h-3 w-3 transition-transform duration-200"
+                style={{ transform: fontsExpanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
+              />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(fontsExpanded ? FONT_OPTIONS : FONT_OPTIONS.slice(0, 6)).map((f) => {
+              const active = settings.fontId === f.id;
+              const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  data-active={active ? 'true' : 'false'}
+                  onClick={() => onSettingsChange({ fontId: f.id as FontFamilyId })}
+                  className="liquid-glass-button cursor-pointer rounded-xl border px-2.5 py-1 text-xs"
+                  style={{
+                    borderColor: active ? glass.borderStrong : glass.border,
+                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    color: active ? activeText : glass.textPrimary,
+                    fontFamily: f.family,
+                  }}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {TEXT_STYLE_OPTIONS.map((opt) => {
+              const active = settings.textStyle === opt.id;
+              const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
+              const isOptical = opt.id === 'prism' || opt.id === 'chrome';
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-active={active ? 'true' : 'false'}
+                  onClick={() => onSettingsChange({ textStyle: opt.id as TextRenderStyle })}
+                  className="liquid-glass-button cursor-pointer rounded-xl border py-1.5 text-center text-[10.5px] whitespace-nowrap"
+                  style={{
+                    borderColor: active
+                      ? glass.borderStrong
+                      : isOptical
+                        ? glass.isLightBg
+                          ? 'rgba(56,189,248,0.34)'
+                          : 'rgba(155,225,255,0.38)'
+                        : glass.border,
+                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    color: active ? activeText : glass.textMuted,
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Motion presets */}
+        <div className="flex flex-col gap-2.5">
+          <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+            Motion
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {MOTION_PRESETS.map((p) => {
+              const active = p.id === presetId;
+              const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
+              const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.75)' : 'rgba(10,10,10,0.68)';
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-active={active ? 'true' : 'false'}
+                  onClick={() => setPresetId(p.id)}
+                  className="liquid-glass-button flex cursor-pointer flex-col gap-1 rounded-xl border px-3 py-2.5 text-left"
+                  style={{
+                    borderColor: active ? glass.borderStrong : glass.border,
+                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    color: active ? activeText : glass.textPrimary,
+                  }}
+                >
+                  <span className="text-xs font-medium">{p.label}</span>
+                  <span className="text-[11px]" style={{ color: active ? activeSub : glass.textMuted }}>
+                    {p.sub}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Palette cards */}
+        <div className="flex flex-col gap-2.5">
+          <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+            Palette
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {PALETTES.map((p, idx) => {
+              const active = idx === paletteIndex;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-label={p.name}
+                  aria-pressed={active}
+                  onClick={() => onPaletteChange(idx)}
+                  className="flex cursor-pointer flex-col gap-2 rounded-xl border p-1.5 text-left transition-all"
+                  style={{
+                    borderColor: active ? glass.borderStrong : glass.border,
+                    backgroundColor: active
+                      ? glass.isLightBg
+                        ? 'rgba(17,17,17,0.06)'
+                        : 'rgba(255,255,255,0.08)'
+                      : 'transparent',
+                  }}
+                >
+                  <span
+                    className="flex h-11 items-center justify-center rounded-lg"
+                    style={{ backgroundColor: p.bg }}
+                  >
+                    <span
+                      className="h-4 w-4 rounded-full"
+                      style={{ backgroundColor: p.flower }}
+                    />
+                    <span
+                      className="-ml-1 h-3 w-3 rounded-full"
+                      style={{ backgroundColor: p.stem }}
+                    />
+                    <span
+                      className="font-display ml-2 text-lg font-bold"
+                      style={{ color: p.text }}
+                    >
+                      Aa
+                    </span>
+                  </span>
+                  <span className="px-1 text-xs">{p.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Export actions */}
+        <div
+          className="flex flex-col gap-2.5 border-t pt-5"
+          style={{ borderColor: glass.border }}
+        >
+          <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+            Export · 1080 × 1080
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={exportPosterVideo}
+              className="cursor-pointer rounded-full px-3.5 py-2.5 text-xs font-medium tracking-[0.04em] transition-opacity disabled:opacity-50"
+              style={{
+                backgroundColor: glass.surfaceActive,
+                color: glass.isLightBg ? '#FFFFFF' : '#0A0A0A',
+              }}
+            >
+              {busy ? 'Working…' : 'Video loop'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={exportPosterGIF}
+              className="liquid-glass-button cursor-pointer rounded-full border px-3.5 py-2.5 text-xs font-medium tracking-[0.04em] disabled:opacity-50"
+              style={{
+                borderColor: glass.borderStrong,
+                backgroundColor: glass.surfaceHover,
+                color: glass.textPrimary,
+              }}
+            >
+              GIF loop
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={exportPosterPNG}
+              className="liquid-glass-button cursor-pointer rounded-full border px-3 py-2.5 text-xs tracking-[0.04em]"
+              style={{
+                borderColor: glass.border,
+                backgroundColor: glass.surfaceHover,
+                color: glass.textPrimary,
+              }}
+            >
+              PNG still
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={exportPosterSVG}
+              className="liquid-glass-button cursor-pointer rounded-full border px-3 py-2.5 text-xs tracking-[0.04em]"
+              style={{
+                borderColor: glass.border,
+                backgroundColor: glass.surfaceHover,
+                color: glass.textPrimary,
+              }}
+            >
+              SVG vector
+            </button>
+          </div>
+          {status && (
+            <p className="min-h-4 text-[11px]" style={{ color: glass.textMuted }}>
+              {status}
+            </p>
+          )}
+        </div>
+      </aside>
+
+      {/* Right Stage: 1080x1080 Liquid-Glass Framed Poster */}
+      <div className="order-1 flex min-w-0 items-center justify-center px-5 pt-20 pb-6 md:order-2 md:p-12">
+        <div
+          className="relative w-full max-w-[min(560px,calc(100vh-112px))] rounded-2xl border p-2.5 liquid-glass"
+          style={{
+            borderColor: glass.border,
+            backgroundColor: glass.surface,
+            boxShadow: `0 28px 80px -20px ${palette.flower}38, 0 18px 50px -15px rgba(0,0,0,0.45)`,
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            data-testid="poster-canvas"
+            width={1080}
+            height={1080}
+            className="relative z-10 block aspect-square h-auto w-full rounded-xl"
+          />
+        </div>
+      </div>
+    </motion.section>
+  );
+}
