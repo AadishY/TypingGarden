@@ -6,9 +6,12 @@ import {
   MOTION_PRESETS,
   PALETTES,
   TEXT_STYLE_OPTIONS,
+  getCanvasFont,
   getGlassTheme,
+  hexToRgb,
   mixHex,
   relativeLuminance,
+  rgba,
 } from './palettes';
 import {
   CLEAR_DURATION_MS,
@@ -625,4 +628,40 @@ test('type and speed modes start with larger display typography and dynamically 
 
   assert.ok(speedEarlyLayout.fontSize >= 120, `expected bold large starting size in Speed mode (>=120), got ${speedEarlyLayout.fontSize}`);
   assert.ok(speedLateLayout.fontSize < speedEarlyLayout.fontSize, 'Speed mode should dynamically decrease font size as user keeps typing');
+});
+
+test('memoized color, luminance, and canvas font helpers preserve exact results across edge inputs', () => {
+  // 3-digit and 6-digit hex + cached object equivalence
+  const rgb3 = hexToRgb('#f0a');
+  const rgb6 = hexToRgb('#ff00aa');
+  assert.deepEqual(rgb3, { r: 255, g: 0, b: 170 });
+  assert.deepEqual(rgb6, { r: 255, g: 0, b: 170 });
+  assert.equal(hexToRgb('#f0a'), rgb3);
+
+  // Clamped & endpoint mixHex
+  assert.equal(mixHex('#112233', '#ffffff', 0), '#112233');
+  assert.equal(mixHex('#112233', '#ffffff', -0.4), '#112233');
+  assert.equal(mixHex('#112233', '#ffffff', 1), '#ffffff');
+  assert.equal(mixHex('#112233', '#ffffff', 1.8), '#ffffff');
+  assert.equal(mixHex('#000000', '#ffffff', 0.5).toLowerCase(), '#808080');
+  assert.equal(mixHex('#000000', '#ffffff', 0.5), mixHex('#000000', '#ffffff', 0.5));
+
+  // Clamped rgba + repeat cache hit
+  assert.equal(rgba('#ff00aa', -1), 'rgba(255, 0, 170, 0)');
+  assert.equal(rgba('#ff00aa', 0), 'rgba(255, 0, 170, 0)');
+  assert.equal(rgba('#ff00aa', 0.5), 'rgba(255, 0, 170, 0.5)');
+  assert.equal(rgba('#ff00aa', 2), 'rgba(255, 0, 170, 1)');
+  assert.equal(rgba('#ff00aa', 0.5), rgba('#ff00aa', 0.5));
+
+  // Luminance ordering + repeat cache hit
+  assert.equal(relativeLuminance('#000000'), 0);
+  assert.equal(relativeLuminance('#ffffff'), 1);
+  assert.equal(relativeLuminance('#ffffff'), 1);
+
+  // Canvas font quantization to 0.25px + italic flag
+  const f1 = getCanvasFont(120.1, 'cormorant', false);
+  const f2 = getCanvasFont(120.05, 'cormorant', false);
+  assert.equal(f1, f2);
+  assert.ok(f1.includes('120px'));
+  assert.ok(getCanvasFont(96, 'playfair', true).startsWith('italic '));
 });

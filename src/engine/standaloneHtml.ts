@@ -144,20 +144,37 @@ export function buildStandaloneHtml(
   const auraB = document.getElementById('tg-aura-b');
   const auraC = document.getElementById('tg-aura-c');
 
+  const rgbC = new Map(), rgbaC = new Map(), mixC = new Map();
   function hexRgb(hex) {
+    let c = rgbC.get(hex);
+    if (c) return c;
     const n = parseInt(hex.replace('#', ''), 16);
-    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+    c = { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+    if (rgbC.size < 64) rgbC.set(hex, c);
+    return c;
   }
   function rgba(hex, a) {
+    const qa = Math.round(Math.max(0, Math.min(1, a)) * 200);
+    const k = hex + '|' + qa;
+    let out = rgbaC.get(k);
+    if (out) return out;
     const c = hexRgb(hex);
-    return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + a.toFixed(3) + ')';
+    out = 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + (qa / 200).toFixed(3) + ')';
+    if (rgbaC.size < 256) rgbaC.set(k, out);
+    return out;
   }
   function mixHex(a, b, t) {
-    const ca = hexRgb(a), cb = hexRgb(b);
-    const r = Math.round(ca.r + (cb.r - ca.r) * t);
-    const g = Math.round(ca.g + (cb.g - ca.g) * t);
-    const bl = Math.round(ca.b + (cb.b - ca.b) * t);
-    return '#' + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
+    const qt = Math.round(Math.max(0, Math.min(1, t)) * 100);
+    const k = a + '|' + b + '|' + qt;
+    let out = mixC.get(k);
+    if (out) return out;
+    const ca = hexRgb(a), cb = hexRgb(b), ft = qt / 100;
+    const r = Math.round(ca.r + (cb.r - ca.r) * ft);
+    const g = Math.round(ca.g + (cb.g - ca.g) * ft);
+    const bl = Math.round(ca.b + (cb.b - ca.b) * ft);
+    out = '#' + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
+    if (mixC.size < 256) mixC.set(k, out);
+    return out;
   }
   function lum(hex) {
     const c = hexRgb(hex);
@@ -581,8 +598,10 @@ export function buildStandaloneHtml(
     layout();
   }
 
-  let prevNow = performance.now(), lastMote = 0;
+  let prevNow = performance.now(), lastMote = 0, rafRunning = true;
+  const backS = [], frontS = [], backF = [], frontF = [];
   function frame(now) {
+    if (document.hidden) { rafRunning = false; return; }
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, Math.max(0.004, (now - prevNow) / 1000));
     prevNow = now;
@@ -598,8 +617,8 @@ export function buildStandaloneHtml(
       drawGlow(smoothPtr.x, smoothPtr.y, Math.max(120, fontSize * 1.55), PAL.line, (isLight ? 0.13 : 0.22) * CFG.glow);
     }
 
-    const backS = [], frontS = [], backF = [], frontF = [];
-    perches = [];
+    backS.length = 0; frontS.length = 0; backF.length = 0; frontF.length = 0;
+    perches.length = 0;
     const elapsed = now - startAt;
 
     letters.forEach((l) => {
@@ -742,13 +761,16 @@ export function buildStandaloneHtml(
         c: Math.random() < 0.6 ? PAL.line : PAL.flower
       });
     }
-    motes = motes.filter((m) => {
+    let mw = 0;
+    for (let mi = 0; mi < motes.length; mi++) {
+      const m = motes[mi];
       m.life++; m.x += m.vx + Math.sin(m.life * 0.04 + m.ph) * 0.25; m.y += m.vy;
       const a = Math.sin((m.life / m.max) * Math.PI) * (isLight ? 0.42 : 0.72) * CFG.glow;
       drawGlow(m.x, m.y, m.r * 3.8, m.c, a * 0.45);
       ctx.fillStyle = rgba(m.c, a); ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 0.8, 0, Math.PI * 2); ctx.fill();
-      return m.life < m.max;
-    });
+      if (m.life < m.max) motes[mw++] = m;
+    }
+    motes.length = mw;
     void dt;
   }
 
@@ -766,6 +788,11 @@ export function buildStandaloneHtml(
     pointer = { x, y };
   });
   wrap.addEventListener('pointerleave', () => { pointer = null; });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !rafRunning) {
+      rafRunning = true; prevNow = performance.now(); requestAnimationFrame(frame);
+    }
+  });
 
   window.addEventListener('resize', resize);
   const init = () => { resize(); buildGarden(); startAt = performance.now(); };

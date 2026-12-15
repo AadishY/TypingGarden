@@ -7,6 +7,8 @@ import {
   type GardenLetter,
   type GardenSettings,
   type PerchPoint,
+  type PollenMote,
+  type ShearSpark,
   addLetterToGarden,
   createInitialGardenState,
   cutStemsForNewGarden,
@@ -46,6 +48,9 @@ interface PosterStudioProps {
   onSettingsChange: (patch: Partial<GardenSettings>) => void;
 }
 
+const EMPTY_MOTES: PollenMote[] = [];
+const EMPTY_SPARKS: ShearSpark[] = [];
+
 export function PosterStudio({
   text,
   onTextChange,
@@ -67,6 +72,11 @@ export function PosterStudio({
   const lettersRef = useRef<GardenLetter[]>([]);
   const fontSizeRef = useRef(155);
   const perchesRef = useRef<PerchPoint[]>([]);
+  const loopPetalsRef = useRef<FallingPetal[]>([]);
+  const visitorFliesRef = useRef<Butterfly[]>([]);
+  const previewSizeRef = useRef<number>(
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 720 : 1080
+  );
 
   const activePreset = MOTION_PRESETS.find((p) => p.id === presetId) ?? MOTION_PRESETS[0];
 
@@ -167,8 +177,9 @@ export function PosterStudio({
       };
     }
 
-    // Compute swirling seamless-loop petals for 'drift' preset
-    const loopPetals: FallingPetal[] = [];
+    // Compute swirling seamless-loop petals for 'drift' preset (reusing scratch array)
+    const loopPetals = loopPetalsRef.current;
+    loopPetals.length = 0;
     if (preset.id === 'drift') {
       const pal = paletteRef.current;
       for (let i = 0; i < 18; i++) {
@@ -193,8 +204,9 @@ export function PosterStudio({
       }
     }
 
-    // Compute looping butterfly visitor for 'visit' preset
-    const visitorFlies: Butterfly[] = [];
+    // Compute looping butterfly visitor for 'visit' preset (reusing scratch array)
+    const visitorFlies = visitorFliesRef.current;
+    visitorFlies.length = 0;
     if (preset.id === 'visit' && perchesRef.current.length > 0) {
       const perch = perchesRef.current[Math.floor(perchesRef.current.length * 0.55)];
       let bx = -60;
@@ -250,8 +262,8 @@ export function PosterStudio({
       settings: settingsRef.current,
       pointer: null,
       petals: loopPetals,
-      motes: [],
-      sparks: [],
+      motes: EMPTY_MOTES,
+      sparks: EMPTY_SPARKS,
       butterflies: visitorFlies,
       posterMotion: {
         preset: preset.id,
@@ -265,48 +277,77 @@ export function PosterStudio({
     targetCtx.restore();
   };
 
-  // Continuous 1080x1080 loop renderer
+  // Continuous loop renderer (720px on compact mobile viewports for 2.25x faster fill, 1080px on desktop)
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
 
+    const syncPreviewResolution = () => {
+      const target = window.innerWidth < 768 ? 720 : 1080;
+      previewSizeRef.current = target;
+      if (cv.width !== target || cv.height !== target) {
+        cv.width = target;
+        cv.height = target;
+      }
+    };
+    syncPreviewResolution();
+    window.addEventListener('resize', syncPreviewResolution);
+
     let rafId = 0;
     let yieldTimer = 0;
     let disposed = false;
+    let scheduled = true;
     const startT = performance.now();
     let prevT = startT;
 
     const loop = (now: number) => {
       if (disposed) return;
+      if (document.hidden) {
+        scheduled = false;
+        return;
+      }
       const turnaroundMs = now - prevT;
       prevT = now;
       if (busyRef.current) {
         yieldTimer = window.setTimeout(() => {
-          if (!disposed) rafId = requestAnimationFrame(loop);
+          if (!disposed && !document.hidden) rafId = requestAnimationFrame(loop);
+          else scheduled = false;
         }, 80);
         return;
       }
       const preset = presetRef.current;
       const phase = ((now - startT) % preset.durationMs) / preset.durationMs;
 
-      renderPosterPhase(ctx, 1080, phase, now, preset, true);
+      renderPosterPhase(ctx, previewSizeRef.current, phase, now, preset, true);
 
       if (turnaroundMs > 28) {
         yieldTimer = window.setTimeout(() => {
-          if (!disposed) rafId = requestAnimationFrame(loop);
+          if (!disposed && !document.hidden) rafId = requestAnimationFrame(loop);
+          else scheduled = false;
         }, 36);
       } else {
         rafId = requestAnimationFrame(loop);
       }
     };
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && !scheduled && !disposed) {
+        scheduled = true;
+        prevT = performance.now();
+        rafId = requestAnimationFrame(loop);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     rafId = requestAnimationFrame(loop);
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(yieldTimer);
+      window.removeEventListener('resize', syncPreviewResolution);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 
@@ -325,16 +366,28 @@ export function PosterStudio({
   const exportPosterPNG = () => {
     const cv = canvasRef.current;
     if (!cv) return;
+    let exportCanvas: HTMLCanvasElement = cv;
+    if (cv.width !== 1080 || cv.height !== 1080) {
+      const off = document.createElement('canvas');
+      off.width = 1080;
+      off.height = 1080;
+      const octx = off.getContext('2d');
+      if (octx) {
+        const preset = presetRef.current;
+        renderPosterPhase(octx, 1080, 0.25, performance.now(), preset, false);
+        exportCanvas = off;
+      }
+    }
     const filename = `type-garden-poster-${seed}.png`;
-    if (cv.toBlob) {
-      cv.toBlob((blob) => {
+    if (exportCanvas.toBlob) {
+      exportCanvas.toBlob((blob) => {
         if (blob && blob.size > 0) {
           downloadBlob(blob, filename);
           setStatus('Saved 1080 × 1080 PNG');
         } else {
           const link = document.createElement('a');
           link.download = filename;
-          link.href = cv.toDataURL('image/png');
+          link.href = exportCanvas.toDataURL('image/png');
           link.click();
           setStatus('Saved 1080 × 1080 PNG');
         }
@@ -342,7 +395,7 @@ export function PosterStudio({
     } else {
       const link = document.createElement('a');
       link.download = filename;
-      link.href = cv.toDataURL('image/png');
+      link.href = exportCanvas.toDataURL('image/png');
       link.click();
       setStatus('Saved 1080 × 1080 PNG');
     }
@@ -556,7 +609,7 @@ export function PosterStudio({
     >
       {/* Left Liquid Glass Control Panel */}
       <aside
-        className="order-2 flex flex-col gap-5 border-t p-5 pb-10 backdrop-blur-2xl md:order-1 md:h-full md:gap-6 md:overflow-y-auto md:overscroll-contain md:border-t-0 md:border-r md:p-6 md:pt-16 md:pb-6"
+        className="order-2 flex flex-col gap-5 border-t p-5 pb-10 backdrop-blur-md md:order-1 md:h-full md:gap-6 md:overflow-y-auto md:overscroll-contain md:border-t-0 md:border-r md:p-6 md:pt-16 md:pb-6 md:backdrop-blur-2xl"
         style={panelVars}
       >
         <div>
@@ -883,8 +936,8 @@ export function PosterStudio({
           <canvas
             ref={canvasRef}
             data-testid="poster-canvas"
-            width={1080}
-            height={1080}
+            width={previewSizeRef.current}
+            height={previewSizeRef.current}
             className="relative z-10 block aspect-square h-auto w-full rounded-xl"
           />
         </div>

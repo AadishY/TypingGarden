@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
@@ -77,17 +77,20 @@ export function LiquidControls({
   const [themesOpen, setThemesOpen] = useState(false);
   const [fontsExpanded, setFontsExpanded] = useState(false);
 
-  const glassVars: CSSProperties = {
-    backgroundColor: glass.surface,
-    borderColor: glass.border,
-    color: glass.textPrimary,
-    ['--glass-highlight' as string]: glass.highlight,
-    ['--glass-edge' as string]: glass.edge,
-    ['--glass-sheen-top' as string]: glass.sheenTop,
-    ['--glass-sheen-bottom' as string]: glass.sheenBottom,
-    ['--slider-track' as string]: glass.sliderTrack,
-    ['--slider-thumb' as string]: glass.sliderThumb,
-  };
+  const glassVars = useMemo<CSSProperties>(
+    () => ({
+      backgroundColor: glass.surface,
+      borderColor: glass.border,
+      color: glass.textPrimary,
+      ['--glass-highlight' as string]: glass.highlight,
+      ['--glass-edge' as string]: glass.edge,
+      ['--glass-sheen-top' as string]: glass.sheenTop,
+      ['--glass-sheen-bottom' as string]: glass.sheenBottom,
+      ['--slider-track' as string]: glass.sliderTrack,
+      ['--slider-thumb' as string]: glass.sliderThumb,
+    }),
+    [glass]
+  );
 
   const modes: Array<{ id: AppMode; label: string }> = [
     { id: 'type', label: 'Type' },

@@ -126,11 +126,21 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
       });
     };
 
+    let lastW = 0;
+    let lastH = 0;
+    let lastDpr = 0;
+
     const handleResize = () => {
       const vv = window.visualViewport;
-      width = vv ? Math.round(vv.width) : window.innerWidth;
-      height = vv ? Math.round(vv.height) : window.innerHeight;
-      const dpr = width < 640 ? Math.min(1.65, window.devicePixelRatio || 1) : Math.min(2, window.devicePixelRatio || 1);
+      const nextW = Math.max(1, vv ? Math.round(vv.width) : window.innerWidth);
+      const nextH = Math.max(1, vv ? Math.round(vv.height) : window.innerHeight);
+      const dpr = nextW < 640 ? Math.min(1.65, window.devicePixelRatio || 1) : Math.min(2, window.devicePixelRatio || 1);
+      if (nextW === lastW && nextH === lastH && dpr === lastDpr) return;
+      lastW = nextW;
+      lastH = nextH;
+      lastDpr = dpr;
+      width = nextW;
+      height = nextH;
       cv.width = Math.round(width * dpr);
       cv.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -273,6 +283,13 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
     let prevNow = performance.now();
     let lastMoteAt = 0;
 
+    let cachedSourcePalette: GardenPalette | null = null;
+    let pureBlackPalette: GardenPalette = {
+      ...paletteRef.current,
+      bg: '#000000',
+      text: '#FFFFFF',
+    };
+
     const tick = (now: number) => {
       if (disposed) return;
       const turnaroundMs = now - prevNow;
@@ -293,7 +310,10 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
         }
       }
 
-      petals = petals.filter((p) => {
+      let pw = 0;
+      const maxH = height + 60;
+      for (let i = 0; i < petals.length; i++) {
+        const p = petals[i];
         p.life += 1;
         p.vy += 0.025;
         p.vx *= 0.992;
@@ -301,18 +321,26 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
         p.y += p.vy;
         p.rot += p.vRot;
         p.flip += p.vFlip;
-        return p.life < p.maxLife && p.y < height + 60;
-      });
+        if (p.life < p.maxLife && p.y < maxH) {
+          petals[pw++] = p;
+        }
+      }
+      petals.length = pw;
 
-      witherAsh = witherAsh.filter((p) => {
+      let aw = 0;
+      for (let i = 0; i < witherAsh.length; i++) {
+        const p = witherAsh[i];
         p.life += 1;
         p.vy += 0.006;
         p.vx *= 0.992;
         p.x += p.vx + Math.sin(p.life * 0.042 + p.swirlPhase) * 0.4;
         p.y += p.vy;
         p.rot += p.vRot * 0.65;
-        return p.life < p.maxLife;
-      });
+        if (p.life < p.maxLife) {
+          witherAsh[aw++] = p;
+        }
+      }
+      witherAsh.length = aw;
 
       if (perches.length > 0 && now - lastMoteAt > 210 && motes.length < 18) {
         lastMoteAt = now;
@@ -330,18 +358,26 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
         });
       }
 
-      motes = motes.filter((m) => {
+      let mw = 0;
+      for (let i = 0; i < motes.length; i++) {
+        const m = motes[i];
         m.life += 1;
         m.x += m.vx + Math.sin(m.life * 0.04 + m.phase) * 0.25;
         m.y += m.vy;
-        return m.life < m.maxLife;
-      });
+        if (m.life < m.maxLife) {
+          motes[mw++] = m;
+        }
+      }
+      motes.length = mw;
 
-      const pureBlackPalette: GardenPalette = {
-        ...paletteRef.current,
-        bg: '#000000',
-        text: '#FFFFFF',
-      };
+      if (cachedSourcePalette !== paletteRef.current) {
+        cachedSourcePalette = paletteRef.current;
+        pureBlackPalette = {
+          ...cachedSourcePalette,
+          bg: '#000000',
+          text: '#FFFFFF',
+        };
+      }
 
       renderGardenFrame({
         ctx,

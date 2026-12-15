@@ -57,8 +57,8 @@
 @layer components {
   /* Clean Sheer Frosted Glass optical surface */
   .liquid-glass {
-    backdrop-filter: blur(18px) saturate(165%);
-    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(15px) saturate(160%);
+    -webkit-backdrop-filter: blur(15px) saturate(160%);
     box-shadow:
       0 14px 36px -14px rgba(0, 0, 0, 0.28),
       inset 0 1px 0 0 var(--glass-highlight, rgba(255, 255, 255, 0.24)),
@@ -83,11 +83,9 @@
     );
   }
 
-  /* Sheer frosted-glass button / pill */
+  /* Sheer frosted-glass button / pill (standalone buttons also carry .liquid-glass) */
   .liquid-glass-button {
     position: relative;
-    backdrop-filter: blur(10px) saturate(145%);
-    -webkit-backdrop-filter: blur(10px) saturate(145%);
     transition:
       transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
       background-color 0.22s ease,
@@ -175,10 +173,9 @@ input[type='range'].tg-slider::-webkit-slider-thumb:hover {
 
 /* Lighter compositor blur and comfortable touch targets on coarse-pointer / mobile devices */
 @media (pointer: coarse), (max-width: 640px) {
-  .liquid-glass,
-  .liquid-glass-button {
-    backdrop-filter: blur(8px) saturate(145%);
-    -webkit-backdrop-filter: blur(8px) saturate(145%);
+  .liquid-glass {
+    backdrop-filter: blur(8px) saturate(140%);
+    -webkit-backdrop-filter: blur(8px) saturate(140%);
   }
 
   .animate-aura-a,

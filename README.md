@@ -84,6 +84,13 @@ npx tsx --test src/engine/gardenLogic.test.ts  # Run engine unit tests
 
 ---
 
+## Deployment
+
+- **Vercel**: Auto-configured via `vercel.json` (`npm install`, `npm run build`, output `dist`, Node `>=20.19`).
+- **Cloudflare Pages**: Set **Framework preset** to **Vite**, **Build command** to `npm run build`, and **Build output directory** to `dist` (do not deploy the unbuilt repo root or `/src/main.tsx` will be served as `application/octet-stream`).
+
+---
+
 ## Credits
 
 Original concept and inspiration created by **[Akshat Agarwal](https://type-garden.vercel.app/)**.

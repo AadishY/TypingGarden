@@ -136,6 +136,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const celebrateAtRef = useRef<number>(0);
     const composingRef = useRef(false);
     const lastMoteSpawnRef = useRef(0);
+    const wakeLoopRef = useRef<(() => void) | null>(null);
+    const lastCanvasDimRef = useRef({ w: 0, h: 0, dpr: 0 });
 
     const [metrics, setMetrics] = useState({
       activeLetterCount: 0,
@@ -686,10 +688,13 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
       const handleResize = () => {
         const vv = window.visualViewport;
-        const w = vv ? Math.round(vv.width) : window.innerWidth;
-        const h = vv ? Math.round(vv.height) : window.innerHeight;
+        const w = Math.max(1, vv ? Math.round(vv.width) : window.innerWidth);
+        const h = Math.max(1, vv ? Math.round(vv.height) : window.innerHeight);
         const rawDpr = window.devicePixelRatio || 1;
         const dpr = w < 640 ? Math.min(1.5, rawDpr) : Math.min(2, rawDpr);
+        const prev = lastCanvasDimRef.current;
+        if (prev.w === w && prev.h === h && prev.dpr === dpr) return;
+        lastCanvasDimRef.current = { w, h, dpr };
         sizeRef.current = { w, h };
         cv.width = Math.round(w * dpr);
         cv.height = Math.round(h * dpr);
@@ -816,28 +821,50 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       let rafId = 0;
       let yieldTimer = 0;
       let disposed = false;
+      let loopScheduled = false;
       let prevTime = performance.now();
 
       const scheduleNext = (turnaroundMs: number) => {
-        if (disposed) return;
+        if (disposed || !activeRef.current || document.hidden) {
+          loopScheduled = false;
+          return;
+        }
+        loopScheduled = true;
         if (turnaroundMs > 28) {
           yieldTimer = window.setTimeout(() => {
-            if (!disposed) rafId = requestAnimationFrame(tick);
+            if (!disposed && activeRef.current && !document.hidden) {
+              rafId = requestAnimationFrame(tick);
+            } else {
+              loopScheduled = false;
+            }
           }, Math.min(80, Math.round(turnaroundMs * 0.65)));
         } else {
           rafId = requestAnimationFrame(tick);
         }
       };
 
+      const wakeLoop = () => {
+        if (disposed || loopScheduled || !activeRef.current || document.hidden) return;
+        loopScheduled = true;
+        prevTime = performance.now();
+        rafId = requestAnimationFrame(tick);
+      };
+      wakeLoopRef.current = wakeLoop;
+
+      const onVisibilityChange = () => {
+        if (!document.hidden && activeRef.current) {
+          wakeLoop();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
       const tick = (now: number) => {
         if (disposed) return;
-        const turnaroundMs = now - prevTime;
-        if (!activeRef.current) {
-          prevTime = now;
-          scheduleNext(40);
+        if (!activeRef.current || document.hidden) {
+          loopScheduled = false;
           return;
         }
-
+        const turnaroundMs = now - prevTime;
         const dt = Math.min(0.05, Math.max(0.004, turnaroundMs / 1000));
         prevTime = now;
 
@@ -854,14 +881,19 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
         const beforeLen = stateRef.current.letters.length;
         stateRef.current = pruneFinishedLetters(stateRef.current, now);
-        const beforeStamps = stampedFlowersRef.current.length;
-        stampedFlowersRef.current = stampedFlowersRef.current.filter(
-          (sf) => !(sf.status === 'withering' && now - sf.witherAt >= WITHER_DURATION_MS)
-        );
-        if (
-          stateRef.current.letters.length !== beforeLen ||
-          stampedFlowersRef.current.length !== beforeStamps
-        ) {
+
+        const stamps = stampedFlowersRef.current;
+        const beforeStamps = stamps.length;
+        let sw = 0;
+        for (let i = 0; i < stamps.length; i++) {
+          const sf = stamps[i];
+          if (!(sf.status === 'withering' && now - sf.witherAt >= WITHER_DURATION_MS)) {
+            stamps[sw++] = sf;
+          }
+        }
+        stamps.length = sw;
+
+        if (stateRef.current.letters.length !== beforeLen || sw !== beforeStamps) {
           runLayout();
           syncMetrics();
         }
@@ -870,7 +902,6 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         fontSizeRef.current += (targetFontSizeRef.current - fontSizeRef.current) * glide;
         for (const letter of stateRef.current.letters) {
           if (letter.status === 'active') {
-            // Smooth fluid glide to centered layout target — eliminates abrupt snapping on Backspace/typing
             if (letter.layoutInitialized) {
               letter.x += (letter.targetX - letter.x) * glide;
               letter.y += (letter.targetY - letter.y) * glide;
@@ -882,7 +913,6 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             letter.recoilX += letter.recoilVx * dt;
             letter.recoilY += letter.recoilVy * dt;
           } else {
-            // Zero bounce/shake while withering or clearing
             letter.recoilX = 0;
             letter.recoilY = 0;
             letter.recoilVx = 0;
@@ -895,7 +925,11 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           }
         }
 
-        petalsRef.current = petalsRef.current.filter((p) => {
+        const maxH = sizeRef.current.h + 60;
+        const petals = petalsRef.current;
+        let pw = 0;
+        for (let i = 0; i < petals.length; i++) {
+          const p = petals[i];
           p.life += 1;
           p.vy += 0.028;
           p.vx *= 0.992;
@@ -903,18 +937,27 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           p.y += p.vy;
           p.rot += p.vRot * 0.85;
           p.flip += p.vFlip;
-          return p.life < p.maxLife && p.y < sizeRef.current.h + 60;
-        });
+          if (p.life < p.maxLife && p.y < maxH) {
+            petals[pw++] = p;
+          }
+        }
+        petals.length = pw;
 
-        witherAshRef.current = witherAshRef.current.filter((p) => {
+        const ash = witherAshRef.current;
+        let aw = 0;
+        for (let i = 0; i < ash.length; i++) {
+          const p = ash[i];
           p.life += 1;
           p.vy += p.kind === 'shard' ? 0.024 : 0.006;
           p.vx *= 0.992;
           p.x += p.vx + Math.sin(p.life * 0.042 + p.swirlPhase) * 0.44;
           p.y += p.vy;
           p.rot += p.vRot * 0.68;
-          return p.life < p.maxLife && p.y < sizeRef.current.h + 60;
-        });
+          if (p.life < p.maxLife && p.y < maxH) {
+            ash[aw++] = p;
+          }
+        }
+        ash.length = aw;
 
         const isCompactViewport = sizeRef.current.w < 640;
         const maxMotes = isCompactViewport ? 12 : 28;
@@ -945,16 +988,35 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           });
         }
 
-        motesRef.current = motesRef.current.filter((m) => {
+        const motes = motesRef.current;
+        let mw = 0;
+        for (let i = 0; i < motes.length; i++) {
+          const m = motes[i];
           m.life += 1;
           m.x += m.vx + Math.sin(m.life * 0.04 + m.phase) * 0.26;
           m.y += m.vy;
-          return m.life < m.maxLife;
-        });
+          if (m.life < m.maxLife) {
+            motes[mw++] = m;
+          }
+        }
+        motes.length = mw;
 
-        sparksRef.current = sparksRef.current.filter((s) => now - s.createdAt < 380);
+        const sparks = sparksRef.current;
+        let spw = 0;
+        for (let i = 0; i < sparks.length; i++) {
+          const s = sparks[i];
+          if (now - s.createdAt < 380) {
+            sparks[spw++] = s;
+          }
+        }
+        sparks.length = spw;
 
-        butterfliesRef.current = butterfliesRef.current.filter((b) => {
+        const bflies = butterfliesRef.current;
+        let bw = 0;
+        const viewW = sizeRef.current.w;
+        const viewH = sizeRef.current.h;
+        for (let i = 0; i < bflies.length; i++) {
+          const b = bflies[i];
           if (b.state !== 'leave' && b.targetId) {
             const livePerch = perchesRef.current.find((p) => p.id === b.targetId);
             if (livePerch) {
@@ -963,6 +1025,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             }
           }
 
+          let keep = true;
           if (b.state === 'arrive') {
             const dx = b.targetX - b.x;
             const dy = b.targetY - b.y;
@@ -974,7 +1037,6 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
               b.vy = 0;
             } else {
               const speed = Math.min(3.8, Math.max(1.15, dist * 0.042));
-              // Natural fluttering bobbing arc as wings beat
               const wingLift = Math.sin(b.flapPhase) * 0.48;
               const desiredVx = (dx / dist) * speed + Math.sin(now * 0.0055 + b.id) * 0.52;
               const desiredVy = (dy / dist) * speed - wingLift + Math.cos(now * 0.0048 + b.id) * 0.36;
@@ -989,8 +1051,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
               b.angle += diff * 0.16;
             }
             b.flapPhase += dt * 18.5;
-            if (Math.random() < 0.22 && motesRef.current.length < maxMotes + 8) {
-              motesRef.current.push({
+            if (Math.random() < 0.22 && motes.length < maxMotes + 8) {
+              motes.push({
                 x: b.x + (Math.random() - 0.5) * b.size * 0.7,
                 y: b.y + (Math.random() - 0.5) * b.size * 0.7,
                 vx: -b.vx * 0.15 + (Math.random() - 0.5) * 0.3,
@@ -1005,12 +1067,11 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           } else if (b.state === 'perch') {
             b.x += (b.targetX - b.x) * 0.12;
             b.y += (b.targetY - b.y) * 0.12;
-            // Gentle sun-basking wing breathes while perched
             b.flapPhase += dt * (2.6 + Math.max(0, Math.sin(now * 0.0018 + b.id)) * 2.2);
             if (now - b.stateAt > 6800) {
               b.state = 'leave';
               b.stateAt = now;
-              b.targetX = b.x < sizeRef.current.w * 0.5 ? -80 : sizeRef.current.w + 80;
+              b.targetX = b.x < viewW * 0.5 ? -80 : viewW + 80;
               b.targetY = Math.max(-60, b.y - 180);
             }
           } else {
@@ -1024,29 +1085,30 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             b.y += b.vy;
             b.angle = Math.atan2(b.vy, b.vx);
             b.flapPhase += dt * 20.5;
-            if (b.x < -90 || b.x > sizeRef.current.w + 90 || b.y < -90 || b.y > sizeRef.current.h + 90) {
-              return false;
+            if (b.x < -90 || b.x > viewW + 90 || b.y < -90 || b.y > viewH + 90) {
+              keep = false;
             }
           }
-          return true;
-        });
+          if (keep) bflies[bw++] = b;
+        }
+        bflies.length = bw;
 
         renderGardenFrame({
           ctx,
-          width: sizeRef.current.w,
-          height: sizeRef.current.h,
+          width: viewW,
+          height: viewH,
           now,
           fontSize: fontSizeRef.current,
           letters: stateRef.current.letters,
           palette: paletteRef.current,
           settings: settingsRef.current,
           pointer: smoothPointerRef.current,
-          petals: petalsRef.current,
-          motes: motesRef.current,
-          sparks: sparksRef.current,
-          butterflies: butterfliesRef.current,
-          stampedFlowers: stampedFlowersRef.current,
-          witherAsh: witherAshRef.current,
+          petals,
+          motes,
+          sparks,
+          butterflies: bflies,
+          stampedFlowers: stamps,
+          witherAsh: ash,
           celebrateAt: celebrateAtRef.current,
           perchesOut: perchesRef.current,
           paintBackground: false,
@@ -1055,11 +1117,15 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         scheduleNext(Math.max(turnaroundMs, performance.now() - now));
       };
 
-      rafId = requestAnimationFrame(tick);
+      if (activeRef.current && !document.hidden) {
+        loopScheduled = true;
+        rafId = requestAnimationFrame(tick);
+      }
 
       return () => {
         bootCancelled = true;
         disposed = true;
+        wakeLoopRef.current = null;
         cancelAnimationFrame(rafId);
         clearTimeout(yieldTimer);
         clearTimeout(singleClickTimerRef.current);
@@ -1070,8 +1136,16 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
         document.removeEventListener('pointerleave', onPointerLeave);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       };
     }, []);
+
+    // Resume animation loop cleanly whenever canvas becomes active again
+    useEffect(() => {
+      if (active) {
+        wakeLoopRef.current?.();
+      }
+    }, [active]);
 
     const handleMobileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
       if (composingRef.current) return;

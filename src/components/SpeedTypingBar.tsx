@@ -26,13 +26,16 @@ export function SpeedTypingBar({
   onTapFocus,
 }: SpeedTypingBarProps) {
   const [now, setNow] = useState(() => performance.now());
-  const [viewportW, setViewportW] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
   );
 
   useEffect(() => {
-    const onResize = () => setViewportW(window.innerWidth);
-    window.addEventListener('resize', onResize);
+    const onResize = () => {
+      const next = window.innerWidth < 640;
+      setIsNarrow((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener('resize', onResize, { passive: true });
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
@@ -56,9 +59,9 @@ export function SpeedTypingBar({
 
   // Match the exact line segmentation used on the blooming canvas
   const lines = useMemo(() => {
-    const maxChars = viewportW < 640 ? 22 : 34;
+    const maxChars = isNarrow ? 22 : 34;
     return splitSentenceIntoLines(session.sentence, maxChars);
-  }, [session.sentence, viewportW]);
+  }, [session.sentence, isNarrow]);
 
   const activeLineIdx = useMemo(() => {
     const idx = lines.findIndex(
@@ -67,19 +70,22 @@ export function SpeedTypingBar({
     return idx === -1 ? lines.length - 1 : idx;
   }, [lines, session.typed.length]);
 
-  const glassVars: CSSProperties = {
-    backgroundColor: glass.surface,
-    borderColor: recentMistake
-      ? palette.flower
-      : isFinished
-        ? palette.line
-        : glass.border,
-    color: glass.textPrimary,
-    ['--glass-highlight' as string]: glass.highlight,
-    ['--glass-edge' as string]: glass.edge,
-    ['--glass-sheen-top' as string]: glass.sheenTop,
-    ['--glass-sheen-bottom' as string]: glass.sheenBottom,
-  };
+  const glassVars: CSSProperties = useMemo(
+    () => ({
+      backgroundColor: glass.surface,
+      borderColor: recentMistake
+        ? palette.flower
+        : isFinished
+          ? palette.line
+          : glass.border,
+      color: glass.textPrimary,
+      ['--glass-highlight' as string]: glass.highlight,
+      ['--glass-edge' as string]: glass.edge,
+      ['--glass-sheen-top' as string]: glass.sheenTop,
+      ['--glass-sheen-bottom' as string]: glass.sheenBottom,
+    }),
+    [glass, recentMistake, isFinished, palette.flower, palette.line]
+  );
 
   return (
     <motion.div

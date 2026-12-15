@@ -93,6 +93,49 @@ interface PaletteMixCache {
   stemWithered: string;
   leafWithered: string;
   silkHighlight: string;
+  chromeMidA: string;
+  chromeBot: string;
+  prismTopDark: string;
+  prismTopLight: string;
+  prismPink: string;
+  prismViolet: string;
+  embossLightFill: string;
+  embossDarkFill: string;
+  neonCore: string;
+  roseRim: string;
+  peonyBlushLight: string;
+  peonyBlushSoft: string;
+  peonyGold: string;
+  lotusPorcelain: string;
+  lotusTipGlow: string;
+  lotusGoldPod: string;
+  camelliaSilkDark: string;
+  camelliaSilkLight: string;
+  camelliaGold: string;
+  camelliaMidDark: string;
+  camelliaMidLight: string;
+  camelliaInner: string;
+  dahliaMid: string;
+  dahliaInner: string;
+  dahliaCore: string;
+  dahliaGold: string;
+  tulipHighlight: string;
+  tulipRim: string;
+  tulipInnerL: string;
+  tulipInnerR: string;
+  sakuraSilkDark: string;
+  sakuraSilkLight: string;
+  sakuraSilkAltDark: string;
+  sakuraSilkAltLight: string;
+  sakuraEye: string;
+  sakuraAnther: string;
+  cosmosAlt: string;
+  doodleDaisyAlt: string;
+  poppySilkRim: string;
+  poppyAlt: string;
+  poppyBlotch: string;
+  poppyPod: string;
+  butterflyAntennaDark: string;
 }
 
 const paletteMixCache = new WeakMap<GardenPalette, PaletteMixCache>();
@@ -100,11 +143,18 @@ const paletteMixCache = new WeakMap<GardenPalette, PaletteMixCache>();
 function getPaletteMix(palette: GardenPalette): PaletteMixCache {
   let cached = paletteMixCache.get(palette);
   if (cached) return cached;
+  const isLightBg = relativeLuminance(palette.bg) > 0.36;
   const bridge = mixHex(palette.flower, palette.stem, 0.5);
   const warmMix = mixHex(palette.flower, palette.line, 0.36);
   const coolMix = mixHex(palette.stem, palette.line, 0.34);
+  const camelliaSilkDark = mixHex(palette.flower, '#FFF5F7', 0.36);
+  const camelliaSilkLight = mixHex(palette.flower, '#FFF5F7', 0.22);
+  const sakuraSilkDark = mixHex(palette.flower, '#FFF5F8', 0.40);
+  const sakuraSilkLight = mixHex(palette.flower, '#FFF5F8', 0.24);
+  const poppySilkRim = mixHex(palette.flower, '#FFFFFF', 0.38);
+
   cached = {
-    isLightBg: relativeLuminance(palette.bg) > 0.36,
+    isLightBg,
     bridge,
     warmMix,
     coolMix,
@@ -112,6 +162,49 @@ function getPaletteMix(palette: GardenPalette): PaletteMixCache {
     stemWithered: mixHex(palette.stem, '#6D5B47', 0.74),
     leafWithered: mixHex(palette.stem, '#7D664A', 0.78),
     silkHighlight: mixHex(palette.flower, '#FFFFFF', 0.42),
+    chromeMidA: mixHex(palette.line, '#E2E8F0', 0.62),
+    chromeBot: mixHex(palette.stem, '#FFFFFF', 0.45),
+    prismTopDark: mixHex('#A5F3FC', palette.text, 0.18),
+    prismTopLight: mixHex('#A5F3FC', palette.text, 0.35),
+    prismPink: mixHex('#F9A8D4', palette.flower, 0.35),
+    prismViolet: mixHex('#C4B5FD', palette.line, 0.4),
+    embossLightFill: mixHex(palette.bg, palette.text, 0.16),
+    embossDarkFill: mixHex(palette.bg, palette.text, 0.22),
+    neonCore: mixHex(palette.text, '#FFFFFF', 0.45),
+    roseRim: mixHex(palette.flower, '#FFFFFF', 0.44),
+    peonyBlushLight: mixHex(palette.flower, palette.line, 0.30),
+    peonyBlushSoft: mixHex(palette.flower, palette.line, 0.48),
+    peonyGold: mixHex('#F6CC5B', palette.line, 0.36),
+    lotusPorcelain: mixHex(palette.flower, palette.line, 0.38),
+    lotusTipGlow: mixHex(palette.flower, '#FFFFFF', 0.52),
+    lotusGoldPod: mixHex('#F5C84B', palette.line, 0.32),
+    camelliaSilkDark,
+    camelliaSilkLight,
+    camelliaGold: mixHex('#F5C84B', palette.line, 0.34),
+    camelliaMidDark: mixHex(palette.flower, camelliaSilkDark, 0.48),
+    camelliaMidLight: mixHex(palette.flower, camelliaSilkLight, 0.48),
+    camelliaInner: mixHex(palette.flowerDeep, palette.flower, 0.42),
+    dahliaMid: mixHex(palette.flower, palette.line, 0.22),
+    dahliaInner: mixHex(palette.flower, palette.line, 0.40),
+    dahliaCore: mixHex(palette.flower, '#FFFFFF', 0.28),
+    dahliaGold: mixHex(palette.line, '#F5CE62', 0.42),
+    tulipHighlight: mixHex(palette.flower, palette.line, 0.32),
+    tulipRim: mixHex(palette.flower, '#FFFFFF', 0.48),
+    tulipInnerL: mixHex(palette.flowerDeep, palette.flower, 0.28),
+    tulipInnerR: mixHex(palette.flowerDeep, palette.flower, 0.42),
+    sakuraSilkDark,
+    sakuraSilkLight,
+    sakuraSilkAltDark: mixHex(sakuraSilkDark, palette.flower, 0.38),
+    sakuraSilkAltLight: mixHex(sakuraSilkLight, palette.flower, 0.38),
+    sakuraEye: mixHex(palette.flowerDeep, '#9F1239', 0.32),
+    sakuraAnther: mixHex('#FBBF24', palette.line, 0.32),
+    cosmosAlt: mixHex(palette.flower, palette.line, 0.14),
+    doodleDaisyAlt: mixHex(palette.flower, palette.line, 0.12),
+    poppySilkRim,
+    poppyAlt: mixHex(palette.flower, poppySilkRim, 0.16),
+    poppyBlotch: mixHex(palette.flowerDeep, '#140C10', 0.52),
+    poppyPod: mixHex(palette.stem, '#1B2E22', 0.26),
+    butterflyAntennaDark: mixHex(palette.text, '#FFFFFF', 0.45),
   };
   paletteMixCache.set(palette, cached);
   return cached;
@@ -363,6 +456,7 @@ function getGlowSprite(hexColor: string): HTMLCanvasElement | null {
 
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
+  if (glowSpriteCache.size > 96) glowSpriteCache.clear();
   glowSpriteCache.set(hexColor, cv);
   return cv;
 }
@@ -376,11 +470,21 @@ function drawSoftGlow(
   if (alpha <= 0.008 || radius <= 2) return;
   const sprite = getGlowSprite(hexColor);
   if (!sprite) return;
-  ctx.save();
-  ctx.globalAlpha *= clamp(alpha, 0, 1);
+  const prevAlpha = ctx.globalAlpha;
+  ctx.globalAlpha = prevAlpha * clamp(alpha, 0, 1);
   ctx.drawImage(sprite, -radius, -radius, radius * 2, radius * 2);
-  ctx.restore();
+  ctx.globalAlpha = prevAlpha;
 }
+
+// Reusable typed buffers to eliminate per-stem array & object allocations every frame
+const MAX_STEM_SAMPLES = 40;
+const stemCenterX = new Float64Array(MAX_STEM_SAMPLES + 1);
+const stemCenterY = new Float64Array(MAX_STEM_SAMPLES + 1);
+const stemLeftX = new Float64Array(MAX_STEM_SAMPLES + 1);
+const stemLeftY = new Float64Array(MAX_STEM_SAMPLES + 1);
+const stemRightX = new Float64Array(MAX_STEM_SAMPLES + 1);
+const stemRightY = new Float64Array(MAX_STEM_SAMPLES + 1);
+const thornScratch: Array<{ x: number; y: number; nx: number; ny: number; tx: number; ty: number; side: number }> = [];
 
 function drawTaperedStemSegment(
   ctx: CanvasRenderingContext2D,
@@ -397,36 +501,51 @@ function drawTaperedStemSegment(
   compact = false
 ): Vec2 | null {
   if (tEnd <= tStart + 0.012) return null;
-  const steps = compact
-    ? Math.max(11, Math.round(18 * (tEnd - tStart)))
-    : Math.max(15, Math.round(25 * (tEnd - tStart)));
-  const leftPts: Vec2[] = [];
-  const rightPts: Vec2[] = [];
-  const centerPts: Vec2[] = [];
-  const thornNodes: Array<{ pt: Vec2; nx: number; ny: number; tx: number; ty: number; side: number }> = [];
+  const rawSteps = compact
+    ? Math.max(10, Math.round(16 * (tEnd - tStart)))
+    : Math.max(14, Math.round(24 * (tEnd - tStart)));
+  const steps = Math.min(MAX_STEM_SAMPLES, rawSteps);
+  thornScratch.length = 0;
+
+  const thornIdxA = Math.floor(steps * 0.34);
+  const thornIdxB = Math.floor(steps * 0.68);
+  const needThorns = !compact && showSapVein && baseWidth >= 2.1 && witherProgress < 0.7;
 
   for (let i = 0; i <= steps; i++) {
     const t = tStart + (tEnd - tStart) * (i / steps);
-    const pt = evalCubicBezier(p0, p1, p2, p3, t);
-    const tan = evalCubicBezierTangent(p0, p1, p2, p3, t);
-    const len = Math.hypot(tan.x, tan.y) || 1;
-    const tx = tan.x / len;
-    const ty = tan.y / len;
+    const mt = 1 - t;
+    const mt2 = mt * mt;
+    const t2 = t * t;
+    const a = mt2 * mt;
+    const b = 3 * mt2 * t;
+    const c = 3 * mt * t2;
+    const d = t2 * t;
+    const px = a * p0.x + b * p1.x + c * p2.x + d * p3.x;
+    const py = a * p0.y + b * p1.y + c * p2.y + d * p3.y;
+
+    const tanX = 3 * mt2 * (p1.x - p0.x) + 6 * mt * t * (p2.x - p1.x) + 3 * t2 * (p3.x - p2.x);
+    const tanY = 3 * mt2 * (p1.y - p0.y) + 6 * mt * t * (p2.y - p1.y) + 3 * t2 * (p3.y - p2.y);
+    const len = Math.hypot(tanX, tanY) || 1;
+    const tx = tanX / len;
+    const ty = tanY / len;
     const nx = -ty;
     const ny = tx;
-    // Calligraphic botanical taper: rich root body, subtle organic node swell, fine tapered tip
     const organicWave = 1 + Math.sin(t * Math.PI * 3.0) * 0.08;
     const halfW =
       baseWidth *
       (0.56 * Math.pow(1 - t * 0.62, 1.15) + 0.09) *
       organicWave *
       (1 - witherProgress * 0.28);
-    centerPts.push(pt);
-    leftPts.push({ x: pt.x + nx * halfW, y: pt.y + ny * halfW });
-    rightPts.push({ x: pt.x - nx * halfW, y: pt.y - ny * halfW });
 
-    if (!compact && showSapVein && (i === Math.floor(steps * 0.34) || i === Math.floor(steps * 0.68))) {
-      thornNodes.push({ pt, nx, ny, tx, ty, side: i % 2 === 0 ? 1 : -1 });
+    stemCenterX[i] = px;
+    stemCenterY[i] = py;
+    stemLeftX[i] = px + nx * halfW;
+    stemLeftY[i] = py + ny * halfW;
+    stemRightX[i] = px - nx * halfW;
+    stemRightY[i] = py - ny * halfW;
+
+    if (needThorns && (i === thornIdxA || i === thornIdxB)) {
+      thornScratch.push({ x: px, y: py, nx, ny, tx, ty, side: i % 2 === 0 ? 1 : -1 });
     }
   }
 
@@ -435,32 +554,32 @@ function drawTaperedStemSegment(
     : palette.stem;
 
   ctx.beginPath();
-  ctx.moveTo(leftPts[0].x, leftPts[0].y);
-  for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
-  for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+  ctx.moveTo(stemLeftX[0], stemLeftY[0]);
+  for (let i = 1; i <= steps; i++) ctx.lineTo(stemLeftX[i], stemLeftY[i]);
+  for (let i = steps; i >= 0; i--) ctx.lineTo(stemRightX[i], stemRightY[i]);
   ctx.closePath();
   ctx.fillStyle = stemFill;
   ctx.fill();
 
-  // Delicate curved botanical rose thorns along sweeping vines
-  if (thornNodes.length > 0 && baseWidth >= 2.1 && witherProgress < 0.7) {
+  if (thornScratch.length > 0) {
     ctx.fillStyle = stemFill;
-    for (const th of thornNodes) {
-      const thSize = baseWidth * 1.15;
+    const thSize = baseWidth * 1.15;
+    for (let i = 0; i < thornScratch.length; i++) {
+      const th = thornScratch[i];
       const s = th.side;
       ctx.beginPath();
-      ctx.moveTo(th.pt.x - th.tx * thSize * 0.5, th.pt.y - th.ty * thSize * 0.5);
+      ctx.moveTo(th.x - th.tx * thSize * 0.5, th.y - th.ty * thSize * 0.5);
       ctx.quadraticCurveTo(
-        th.pt.x + th.nx * thSize * 0.9 * s,
-        th.pt.y + th.ny * thSize * 0.9 * s,
-        th.pt.x + th.nx * thSize * 1.45 * s - th.tx * thSize * 0.45,
-        th.pt.y + th.ny * thSize * 1.45 * s - th.ty * thSize * 0.45
+        th.x + th.nx * thSize * 0.9 * s,
+        th.y + th.ny * thSize * 0.9 * s,
+        th.x + th.nx * thSize * 1.45 * s - th.tx * thSize * 0.45,
+        th.y + th.ny * thSize * 1.45 * s - th.ty * thSize * 0.45
       );
       ctx.quadraticCurveTo(
-        th.pt.x + th.nx * thSize * 0.35 * s + th.tx * thSize * 0.3,
-        th.pt.y + th.ny * thSize * 0.35 * s + th.ty * thSize * 0.3,
-        th.pt.x + th.tx * thSize * 0.55,
-        th.pt.y + th.ty * thSize * 0.55
+        th.x + th.nx * thSize * 0.35 * s + th.tx * thSize * 0.3,
+        th.y + th.ny * thSize * 0.35 * s + th.ty * thSize * 0.3,
+        th.x + th.tx * thSize * 0.55,
+        th.y + th.ty * thSize * 0.55
       );
       ctx.closePath();
       ctx.fill();
@@ -468,17 +587,16 @@ function drawTaperedStemSegment(
   }
 
   if (showSapVein) {
-    // Subtle sunlit inner sap highlight vein
     ctx.beginPath();
-    ctx.moveTo(centerPts[0].x, centerPts[0].y);
-    for (let i = 1; i < centerPts.length; i++) ctx.lineTo(centerPts[i].x, centerPts[i].y);
+    ctx.moveTo(stemCenterX[0], stemCenterY[0]);
+    for (let i = 1; i <= steps; i++) ctx.lineTo(stemCenterX[i], stemCenterY[i]);
     ctx.strokeStyle = rgba(palette.line, 0.34 * (1 - witherProgress * 0.72));
     ctx.lineWidth = Math.max(0.7, baseWidth * 0.17);
     ctx.lineCap = 'round';
     ctx.stroke();
   }
 
-  return centerPts[centerPts.length - 1] ?? null;
+  return { x: stemCenterX[steps], y: stemCenterY[steps] };
 }
 
 function drawTaperedStem(
@@ -635,6 +753,10 @@ function drawLeaf(
   ctx.restore();
 }
 
+const MAX_TENDRIL_SAMPLES = 48;
+const tendrilBufX = new Float64Array(MAX_TENDRIL_SAMPLES + 1);
+const tendrilBufY = new Float64Array(MAX_TENDRIL_SAMPLES + 1);
+
 /** Organic curling spiral vine tendril sprouting off stem nodes (graceful sweeping S-loop + tight @ curl) */
 function drawTendril(
   ctx: CanvasRenderingContext2D,
@@ -660,42 +782,38 @@ function drawTendril(
     ? mixHex(palette.stem, '#6D5B47', clamp(witherProgress * 0.74, 0, 0.74))
     : palette.stem;
 
-  const steps = Math.min(44, Math.max(24, Math.round(28 * lengthMultiplier)));
-  const maxStep = Math.floor(steps * clamp(progress, 0, 1));
-  const pts: Vec2[] = [];
+  const steps = Math.min(44, Math.max(20, Math.round(26 * lengthMultiplier)));
+  const maxStep = Math.min(MAX_TENDRIL_SAMPLES, Math.floor(steps * clamp(progress, 0, 1)));
 
   for (let i = 0; i <= maxStep; i++) {
     const frac = i / steps;
-    // Graceful sweeping arc before coiling into a botanical curlicue spiral
     const sweepForward = frac * scaledSize * (1.28 - witherProgress * 0.38);
     const sweepArchY = Math.sin(frac * Math.PI) * scaledSize * 0.24 * side;
     const curlStart = clamp((frac - 0.34) / 0.66, 0, 1);
     const curlEase = curlStart * curlStart;
     const spiralR = scaledSize * 0.34 * (1 - curlStart * 0.70) * curlStart * (1 - witherProgress * 0.24);
     const theta = curlEase * effectiveTurns * Math.PI * 2 * side - Math.PI * 0.5 * side;
-    const x = sweepForward + (curlStart > 0 ? Math.cos(theta) * spiralR : 0);
-    const y = sweepArchY + (curlStart > 0 ? Math.sin(theta) * spiralR : 0) + witherProgress * frac * scaledSize * 0.24;
-    pts.push({ x, y });
+    tendrilBufX[i] = sweepForward + (curlStart > 0 ? Math.cos(theta) * spiralR : 0);
+    tendrilBufY[i] = sweepArchY + (curlStart > 0 ? Math.sin(theta) * spiralR : 0) + witherProgress * frac * scaledSize * 0.24;
   }
 
-  if (pts.length > 1) {
+  if (maxStep >= 1) {
     ctx.strokeStyle = rgba(stemColor, 0.92);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const split = Math.max(1, Math.floor(pts.length * 0.55));
+    const split = Math.max(1, Math.floor((maxStep + 1) * 0.55));
     const rootW = Math.max(1.2, Math.min(3.1, size * 0.088));
 
-    // Slightly fuller root sweep tapering into fine delicate curlicue tip
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i <= split; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.moveTo(tendrilBufX[0], tendrilBufY[0]);
+    for (let i = 1; i <= split; i++) ctx.lineTo(tendrilBufX[i], tendrilBufY[i]);
     ctx.lineWidth = rootW;
     ctx.stroke();
 
-    if (split < pts.length - 1) {
+    if (split < maxStep) {
       ctx.beginPath();
-      ctx.moveTo(pts[split].x, pts[split].y);
-      for (let i = split + 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.moveTo(tendrilBufX[split], tendrilBufY[split]);
+      for (let i = split + 1; i <= maxStep; i++) ctx.lineTo(tendrilBufX[i], tendrilBufY[i]);
       ctx.lineWidth = Math.max(0.85, rootW * 0.66);
       ctx.stroke();
     }
@@ -2242,7 +2360,8 @@ function drawChromeLetter(
   now: number,
   palette: GardenPalette,
   isLightBg: boolean,
-  witherProgress: number
+  witherProgress: number,
+  pMix: PaletteMixCache
 ): void {
   const topY = drawY - fontSize * 0.84;
   const botY = drawY + fontSize * 0.14;
@@ -2253,11 +2372,11 @@ function drawChromeLetter(
 
   const grad = ctx.createLinearGradient(drawX, topY, drawX, botY);
   grad.addColorStop(0, '#FFFFFF');
-  grad.addColorStop(0.24, mixHex(palette.line, '#E2E8F0', 0.62));
+  grad.addColorStop(0.24, pMix.chromeMidA);
   grad.addColorStop(midA, isLightBg ? '#334155' : '#1E293B');
   grad.addColorStop(midB, '#FFFFFF');
   grad.addColorStop(0.76, mixHex(palette.flower, '#CBD5E1', 0.58));
-  grad.addColorStop(1, mixHex(palette.stem, '#FFFFFF', 0.45));
+  grad.addColorStop(1, pMix.chromeBot);
 
   ctx.fillStyle = grad;
   ctx.fillText(char, drawX, drawY);
@@ -2280,14 +2399,14 @@ function drawPrismLetter(
   now: number,
   palette: GardenPalette,
   isLightBg: boolean,
-  witherProgress: number
+  witherProgress: number,
+  pMix: PaletteMixCache
 ): void {
   const w = Math.max(fontSize * 0.44, width);
   const shift = Math.max(1.6, fontSize * 0.017);
   const fade = Math.max(0.2, 1 - witherProgress * 0.8);
   const shimmer = Math.sin(now * 0.002 + drawX * 0.012) * 0.5 + 0.5;
 
-  // RGB chromatic split channels
   ctx.lineWidth = Math.max(1.2, fontSize * 0.016);
   ctx.strokeStyle = rgba('#38BDF8', (isLightBg ? 0.55 : 0.72) * fade);
   ctx.strokeText(char, drawX - shift, drawY - shift * 0.35);
@@ -2296,10 +2415,10 @@ function drawPrismLetter(
   ctx.strokeText(char, drawX + shift, drawY + shift * 0.35);
 
   const grad = ctx.createLinearGradient(drawX, drawY - fontSize * 0.82, drawX + w, drawY + fontSize * 0.12);
-  grad.addColorStop(0, mixHex('#A5F3FC', palette.text, isLightBg ? 0.35 : 0.18));
+  grad.addColorStop(0, isLightBg ? pMix.prismTopLight : pMix.prismTopDark);
   grad.addColorStop(0.35 + shimmer * 0.15, '#FFFFFF');
-  grad.addColorStop(0.68, mixHex('#F9A8D4', palette.flower, 0.35));
-  grad.addColorStop(1, mixHex('#C4B5FD', palette.line, 0.4));
+  grad.addColorStop(0.68, pMix.prismPink);
+  grad.addColorStop(1, pMix.prismViolet);
 
   ctx.fillStyle = grad;
   ctx.fillText(char, drawX, drawY);
@@ -2317,25 +2436,23 @@ function drawEmbossLetter(
   fontSize: number,
   palette: GardenPalette,
   isLightBg: boolean,
-  witherProgress: number
+  witherProgress: number,
+  pMix: PaletteMixCache
 ): void {
   const depth = Math.max(1.8, fontSize * 0.019);
   const fade = Math.max(0.2, 1 - witherProgress * 0.75);
 
-  // Upper-left sculpted highlight edge
   ctx.fillStyle = isLightBg
     ? rgba('#FFFFFF', 0.92 * fade)
     : rgba('#FFFFFF', 0.34 * fade);
   ctx.fillText(char, drawX - depth, drawY - depth);
 
-  // Lower-right carved deboss shadow
   ctx.fillStyle = isLightBg
     ? rgba('#0F172A', 0.24 * fade)
     : rgba('#000000', 0.72 * fade);
   ctx.fillText(char, drawX + depth, drawY + depth);
 
-  // Soft tonal surface matching the background paper/velvet
-  ctx.fillStyle = mixHex(palette.bg, palette.text, isLightBg ? 0.16 : 0.22);
+  ctx.fillStyle = isLightBg ? pMix.embossLightFill : pMix.embossDarkFill;
   ctx.fillText(char, drawX, drawY);
 
   ctx.strokeStyle = rgba(palette.text, (isLightBg ? 0.24 : 0.34) * fade);
@@ -2354,7 +2471,8 @@ function drawNeonGlowLetter(
   palette: GardenPalette,
   isLightBg: boolean,
   glowAmount: number,
-  witherProgress: number
+  witherProgress: number,
+  pMix: PaletteMixCache
 ): void {
   const w = Math.max(fontSize * 0.42, width);
   const fade = Math.max(0.15, 1 - witherProgress * 0.85);
@@ -2365,20 +2483,243 @@ function drawNeonGlowLetter(
   drawSoftGlow(ctx, fontSize * 0.72, haloColor, (isLightBg ? 0.22 : 0.38) * Math.max(0.4, glowAmount) * fade);
   ctx.restore();
 
-  // Outer radiant bloom stroke
   ctx.lineWidth = Math.max(2.6, fontSize * 0.036);
   ctx.strokeStyle = rgba(haloColor, (isLightBg ? 0.30 : 0.46) * fade);
   ctx.strokeText(char, drawX, drawY);
 
-  // Mid luminous tube stroke
   ctx.lineWidth = Math.max(1.4, fontSize * 0.017);
   ctx.strokeStyle = rgba(palette.flower, (isLightBg ? 0.55 : 0.72) * fade);
   ctx.strokeText(char, drawX, drawY);
 
-  // Crisp bright filament core
-  ctx.fillStyle = isLightBg ? palette.text : mixHex(palette.text, '#FFFFFF', 0.45);
+  ctx.fillStyle = isLightBg ? palette.text : pMix.neonCore;
   ctx.fillText(char, drawX, drawY);
 }
+
+// ── Offscreen Cached Ambient Radial Backdrop ──
+const backdropCache = new Map<string, HTMLCanvasElement>();
+
+function getBackdropCanvas(
+  width: number,
+  height: number,
+  palette: GardenPalette,
+  glow: number,
+  disableAmbientBg: boolean | undefined,
+  pMix: PaletteMixCache
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const qGlow = Math.round(glow * 100);
+  const key = `${width}x${height}|${palette.bg}|${palette.flower}|${palette.stem}|${palette.line}|${qGlow}|${disableAmbientBg ? 1 : 0}`;
+  const hit = backdropCache.get(key);
+  if (hit) return hit;
+
+  const cv = document.createElement('canvas');
+  cv.width = width;
+  cv.height = height;
+  const g = cv.getContext('2d');
+  if (!g) return null;
+
+  g.fillStyle = palette.bg;
+  g.fillRect(0, 0, width, height);
+
+  if (!disableAmbientBg && glow > 0.02) {
+    const { isLightBg, bridge, warmMix, coolMix, auraCore } = pMix;
+    const maxDim = Math.max(width, height);
+
+    const g1 = g.createRadialGradient(width * 0.18, height * 0.18, 0, width * 0.18, height * 0.18, maxDim * 0.72);
+    g1.addColorStop(0, rgba(palette.flower, (isLightBg ? 0.13 : 0.26) * glow));
+    g1.addColorStop(0.32, rgba(warmMix, (isLightBg ? 0.08 : 0.15) * glow));
+    g1.addColorStop(0.62, rgba(bridge, (isLightBg ? 0.03 : 0.06) * glow));
+    g1.addColorStop(1, rgba(palette.flower, 0));
+    g.fillStyle = g1;
+    g.fillRect(0, 0, width, height);
+
+    const g2 = g.createRadialGradient(width * 0.82, height * 0.82, 0, width * 0.82, height * 0.82, maxDim * 0.70);
+    g2.addColorStop(0, rgba(palette.stem, (isLightBg ? 0.12 : 0.24) * glow));
+    g2.addColorStop(0.34, rgba(coolMix, (isLightBg ? 0.07 : 0.14) * glow));
+    g2.addColorStop(0.64, rgba(bridge, (isLightBg ? 0.03 : 0.05) * glow));
+    g2.addColorStop(1, rgba(palette.stem, 0));
+    g.fillStyle = g2;
+    g.fillRect(0, 0, width, height);
+
+    const g3 = g.createRadialGradient(width * 0.50, height * 0.48, 0, width * 0.50, height * 0.48, maxDim * 0.56);
+    g3.addColorStop(0, rgba(auraCore, (isLightBg ? 0.08 : 0.16) * glow));
+    g3.addColorStop(0.38, rgba(palette.line, (isLightBg ? 0.04 : 0.08) * glow));
+    g3.addColorStop(1, rgba(bridge, 0));
+    g.fillStyle = g3;
+    g.fillRect(0, 0, width, height);
+  }
+
+  if (backdropCache.size >= 4) {
+    const firstKey = backdropCache.keys().next().value;
+    if (firstKey !== undefined) backdropCache.delete(firstKey);
+  }
+  backdropCache.set(key, cv);
+  return cv;
+}
+
+// ── 2x Supersampled Steady-State Flower Sprite Cache ──
+interface FlowerHeadSprite {
+  canvas: HTMLCanvasElement;
+  half: number;
+  baseR: number;
+}
+
+const flowerSpriteCache = new Map<string, FlowerHeadSprite>();
+
+function paintVariantGlow(
+  ctx: CanvasRenderingContext2D,
+  variant: StemNode['flowerVariant'],
+  r: number,
+  palette: GardenPalette,
+  glowBoost: number,
+  isLightBg: boolean,
+  witherProgress: number
+): void {
+  const glowScale = witherProgress <= 0.01 ? 1 : Math.max(0, 1 - clamp(witherProgress, 0, 1) * 1.45);
+  const eff = glowBoost * glowScale;
+  if (eff <= 0.02) return;
+
+  const glowCol = witherProgress <= 0.01 ? palette.flower : getEffectiveFlowerColors(palette, witherProgress).flower;
+
+  switch (variant) {
+    case 'sakura':
+      if (r > 10) drawSoftGlow(ctx, r * (2.45 + eff * 0.60), glowCol, (isLightBg ? 0.15 : 0.42) * eff);
+      break;
+    case 'doodle':
+      drawSoftGlow(ctx, r * (2.3 + eff * 0.55), glowCol, (isLightBg ? 0.15 : 0.40) * eff);
+      break;
+    case 'doodle-daisy':
+      drawSoftGlow(ctx, r * (2.25 + eff * 0.55), glowCol, (isLightBg ? 0.15 : 0.38) * eff);
+      break;
+    case 'tulip':
+      if (r > 10) drawSoftGlow(ctx, r * (2.4 + eff * 0.58), glowCol, (isLightBg ? 0.15 : 0.42) * eff);
+      break;
+    case 'poppy':
+      drawSoftGlow(ctx, r * (2.45 + eff * 0.62), glowCol, (isLightBg ? 0.16 : 0.44) * eff);
+      break;
+    case 'cosmos':
+      drawSoftGlow(ctx, r * (2.35 + eff * 0.58), glowCol, (isLightBg ? 0.15 : 0.40) * eff);
+      break;
+    case 'peony':
+      if (r > 10) drawSoftGlow(ctx, r * (2.4 + eff * 0.6), glowCol, (isLightBg ? 0.16 : 0.42) * eff);
+      break;
+    case 'lotus':
+      if (r > 10) drawSoftGlow(ctx, r * (2.55 + eff * 0.65), glowCol, (isLightBg ? 0.16 : 0.45) * eff);
+      break;
+    case 'camellia':
+      drawSoftGlow(ctx, r * (2.2 + eff * 0.6), glowCol, (isLightBg ? 0.16 : 0.38) * eff);
+      break;
+    case 'dahlia':
+      if (r > 10) drawSoftGlow(ctx, r * (2.45 + eff * 0.6), glowCol, (isLightBg ? 0.16 : 0.44) * eff);
+      break;
+    default:
+      drawSoftGlow(ctx, r * (2.35 + eff * 0.62), glowCol, (isLightBg ? 0.16 : 0.42) * eff);
+      break;
+  }
+}
+
+function drawFlowerBody(
+  ctx: CanvasRenderingContext2D,
+  variant: StemNode['flowerVariant'],
+  r: number,
+  petalSeed: number,
+  palette: GardenPalette,
+  isLightBg: boolean,
+  witherProgress: number
+): void {
+  switch (variant) {
+    case 'sakura':
+      drawSakuraFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'doodle':
+      drawDoodleFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'doodle-daisy':
+      drawDoodleDaisyFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'tulip':
+      drawTulipFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'poppy':
+      drawSilkPoppyFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'cosmos':
+      drawCosmosFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'peony':
+      drawPeonyFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'lotus':
+      drawLotusFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'camellia':
+      drawCamelliaFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    case 'dahlia':
+      drawDahliaFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+    default:
+      drawRoseFlower(ctx, r, petalSeed, palette, 0, isLightBg, witherProgress);
+      break;
+  }
+}
+
+function getFlowerHeadSprite(
+  variant: StemNode['flowerVariant'],
+  baseRadius: number,
+  petalSeed: number,
+  palette: GardenPalette,
+  isLightBg: boolean
+): FlowerHeadSprite | null {
+  if (typeof document === 'undefined') return null;
+  const baseR = Math.max(6, Math.round(baseRadius));
+  const key = `${variant}|${palette.id}|${palette.flower}|${palette.flowerDeep}|${palette.stem}|${palette.line}|${petalSeed}|${baseR}|${isLightBg ? 1 : 0}`;
+  const hit = flowerSpriteCache.get(key);
+  if (hit) return hit;
+
+  const half = Math.ceil(baseR * 1.65) + 6;
+  const ss = 2; // 2x supersampled crisp vector stamp
+  const cv = document.createElement('canvas');
+  cv.width = half * 2 * ss;
+  cv.height = half * 2 * ss;
+  const g = cv.getContext('2d');
+  if (!g) return null;
+
+  g.setTransform(ss, 0, 0, ss, half * ss, half * ss);
+  drawFlowerBody(g, variant, baseR, petalSeed, palette, isLightBg, 0);
+
+  if (flowerSpriteCache.size >= 140) {
+    const oldest = flowerSpriteCache.keys().next().value;
+    if (oldest !== undefined) flowerSpriteCache.delete(oldest);
+  }
+  const entry: FlowerHeadSprite = { canvas: cv, half, baseR };
+  flowerSpriteCache.set(key, entry);
+  return entry;
+}
+
+type QueuedStem = {
+  letter: GardenLetter;
+  stem: StemNode;
+  geom: ComputedStemGeometry;
+};
+
+type QueuedFlower = {
+  tip: Vec2;
+  angle: number;
+  baseRadius: number;
+  radius: number;
+  variant: StemNode['flowerVariant'];
+  petalSeed: number;
+  id: number;
+  alpha: number;
+  witherProgress: number;
+  bloomProgress: number;
+};
+
+const queuedBackStems: QueuedStem[] = [];
+const queuedFrontStems: QueuedStem[] = [];
+const queuedBackFlowers: QueuedFlower[] = [];
+const queuedFrontFlowers: QueuedFlower[] = [];
 
 export function renderGardenFrame(opts: RenderFrameOptions): void {
   const {
@@ -2408,61 +2749,12 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
   const isLightBg = pMix.isLightBg;
 
   if (paintBackground) {
-    ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, width, height);
-
-    if (!disableAmbientBg && settings.glow > 0.02) {
-      const { bridge, warmMix, coolMix, auraCore } = pMix;
-
-      ctx.save();
-      const maxDim = Math.max(width, height);
-
-      // Rich pre-mixed multi-stop chromatic pools (luminous color harmony + silky render speed)
-      const g1 = ctx.createRadialGradient(
-        width * 0.18,
-        height * 0.18,
-        0,
-        width * 0.18,
-        height * 0.18,
-        maxDim * 0.72
-      );
-      g1.addColorStop(0, rgba(palette.flower, (isLightBg ? 0.13 : 0.26) * settings.glow));
-      g1.addColorStop(0.32, rgba(warmMix, (isLightBg ? 0.08 : 0.15) * settings.glow));
-      g1.addColorStop(0.62, rgba(bridge, (isLightBg ? 0.03 : 0.06) * settings.glow));
-      g1.addColorStop(1, rgba(palette.flower, 0));
-      ctx.fillStyle = g1;
+    const cachedBg = getBackdropCanvas(width, height, palette, settings.glow, disableAmbientBg, pMix);
+    if (cachedBg) {
+      ctx.drawImage(cachedBg, 0, 0, width, height);
+    } else {
+      ctx.fillStyle = palette.bg;
       ctx.fillRect(0, 0, width, height);
-
-      const g2 = ctx.createRadialGradient(
-        width * 0.82,
-        height * 0.82,
-        0,
-        width * 0.82,
-        height * 0.82,
-        maxDim * 0.70
-      );
-      g2.addColorStop(0, rgba(palette.stem, (isLightBg ? 0.12 : 0.24) * settings.glow));
-      g2.addColorStop(0.34, rgba(coolMix, (isLightBg ? 0.07 : 0.14) * settings.glow));
-      g2.addColorStop(0.64, rgba(bridge, (isLightBg ? 0.03 : 0.05) * settings.glow));
-      g2.addColorStop(1, rgba(palette.stem, 0));
-      ctx.fillStyle = g2;
-      ctx.fillRect(0, 0, width, height);
-
-      const g3 = ctx.createRadialGradient(
-        width * 0.50,
-        height * 0.48,
-        0,
-        width * 0.50,
-        height * 0.48,
-        maxDim * 0.56
-      );
-      g3.addColorStop(0, rgba(auraCore, (isLightBg ? 0.08 : 0.16) * settings.glow));
-      g3.addColorStop(0.38, rgba(palette.line, (isLightBg ? 0.04 : 0.08) * settings.glow));
-      g3.addColorStop(1, rgba(bridge, 0));
-      ctx.fillStyle = g3;
-      ctx.fillRect(0, 0, width, height);
-
-      ctx.restore();
     }
   } else {
     ctx.clearRect(0, 0, width, height);
@@ -2513,28 +2805,14 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
 
   if (perchesOut) perchesOut.length = 0;
 
-  type QueuedStem = {
-    letter: GardenLetter;
-    stem: StemNode;
-    geom: ComputedStemGeometry;
-  };
-
-  type QueuedFlower = {
-    tip: Vec2;
-    angle: number;
-    radius: number;
-    variant: StemNode['flowerVariant'];
-    petalSeed: number;
-    id: number;
-    alpha: number;
-    witherProgress: number;
-    bloomProgress: number;
-  };
-
-  const backStems: QueuedStem[] = [];
-  const frontStems: QueuedStem[] = [];
-  const backFlowers: QueuedFlower[] = [];
-  const frontFlowers: QueuedFlower[] = [];
+  const backStems = queuedBackStems;
+  const frontStems = queuedFrontStems;
+  const backFlowers = queuedBackFlowers;
+  const frontFlowers = queuedFrontFlowers;
+  backStems.length = 0;
+  frontStems.length = 0;
+  backFlowers.length = 0;
+  frontFlowers.length = 0;
 
   for (const letter of letters) {
     if (letter.char === ' ') continue;
@@ -2552,16 +2830,17 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       if (stem.hasFlower && geom.bloomScale > 0.03) {
         const tip = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
         const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
-        // Smooth rotational unfurl twist as petals open
         const unfurlDir = stem.id % 2 === 0 ? 1 : -1;
         const unfurlTwist = Math.pow(1 - geom.bloomProgress, 2) * -0.52 * unfurlDir;
         const angle = Math.atan2(tan.y, tan.x) + stem.flowerRotation + unfurlTwist;
-        const radius = stem.flowerSize * fontSize * geom.bloomScale;
+        const baseRadius = stem.flowerSize * fontSize;
+        const radius = baseRadius * geom.bloomScale;
         const perchId = `${letter.id}-${stem.id}`;
 
         const entry: QueuedFlower = {
           tip,
           angle,
+          baseRadius,
           radius,
           variant: stem.flowerVariant,
           petalSeed: stem.petalSeed,
@@ -2767,40 +3046,24 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       ctx.stroke();
     }
 
-    switch (fl.variant) {
-      case 'sakura':
-        drawSakuraFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'doodle':
-        drawDoodleFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'doodle-daisy':
-        drawDoodleDaisyFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'tulip':
-        drawTulipFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'poppy':
-        drawSilkPoppyFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'cosmos':
-        drawCosmosFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'peony':
-        drawPeonyFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'lotus':
-        drawLotusFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'camellia':
-        drawCamelliaFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'dahlia':
-        drawDahliaFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      default:
-        drawRoseFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
+    paintVariantGlow(ctx, fl.variant, r, palette, glowBoost, isLightBg, fl.witherProgress);
+
+    if (fl.bloomProgress >= 0.995 && fl.witherProgress <= 0.005 && r >= 6) {
+      const sprite = getFlowerHeadSprite(fl.variant, fl.baseRadius, fl.petalSeed, palette, isLightBg);
+      if (sprite) {
+        const sc = r / sprite.baseR;
+        ctx.drawImage(
+          sprite.canvas,
+          -sprite.half * sc,
+          -sprite.half * sc,
+          sprite.half * 2 * sc,
+          sprite.half * 2 * sc
+        );
+      } else {
+        drawFlowerBody(ctx, fl.variant, r, fl.petalSeed, palette, isLightBg, fl.witherProgress);
+      }
+    } else {
+      drawFlowerBody(ctx, fl.variant, r, fl.petalSeed, palette, isLightBg, fl.witherProgress);
     }
     ctx.restore();
   };
@@ -2923,7 +3186,7 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     ctx.lineJoin = 'round';
 
     if (settings.textStyle === 'chrome') {
-      drawChromeLetter(ctx, letter.char, drawX, drawY, fontSize, now, palette, isLightBg, witherProgress);
+      drawChromeLetter(ctx, letter.char, drawX, drawY, fontSize, now, palette, isLightBg, witherProgress, pMix);
     } else if (settings.textStyle === 'prism') {
       drawPrismLetter(
         ctx,
@@ -2935,10 +3198,11 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         now,
         palette,
         isLightBg,
-        witherProgress
+        witherProgress,
+        pMix
       );
     } else if (settings.textStyle === 'emboss') {
-      drawEmbossLetter(ctx, letter.char, drawX, drawY, fontSize, palette, isLightBg, witherProgress);
+      drawEmbossLetter(ctx, letter.char, drawX, drawY, fontSize, palette, isLightBg, witherProgress, pMix);
     } else if (settings.textStyle === 'glow') {
       drawNeonGlowLetter(
         ctx,
@@ -2950,7 +3214,8 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         palette,
         isLightBg,
         settings.glow,
-        witherProgress
+        witherProgress,
+        pMix
       );
     } else if (settings.textStyle === 'outline') {
       ctx.strokeStyle = driedTextColor;
@@ -3015,6 +3280,7 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       paintQueuedFlower({
         tip: { x: sf.x + driftX, y: sf.y + driftY },
         angle: sf.rotation + unfurlTwist + Math.sin(now * 0.0012 + sf.swayPhase) * 0.08,
+        baseRadius: sf.size,
         radius: sf.size * scale * gentleBreath,
         variant: sf.flowerVariant,
         petalSeed: sf.petalSeed,
@@ -3180,6 +3446,11 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
   for (const b of butterflies) {
     drawButterfly(ctx, b, palette);
   }
+
+  backStems.length = 0;
+  frontStems.length = 0;
+  backFlowers.length = 0;
+  frontFlowers.length = 0;
 }
 
 function buildFlowerSVGGroup(

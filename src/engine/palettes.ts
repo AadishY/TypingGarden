@@ -187,8 +187,14 @@ export const TEXT_STYLE_OPTIONS: Array<{ id: TextRenderStyle; label: string }> =
   { id: 'glow', label: 'Glow' },
 ];
 
+const FONT_OPTION_MAP = new Map<FontFamilyId, FontOption>(
+  FONT_OPTIONS.map((opt) => [opt.id, opt])
+);
+
+const canvasFontCache = new Map<string, string>();
+
 export function getFontOption(id: FontFamilyId): FontOption {
-  return FONT_OPTIONS.find((f) => f.id === id) ?? FONT_OPTIONS[0];
+  return FONT_OPTION_MAP.get(id) ?? FONT_OPTIONS[0];
 }
 
 export function getCanvasFont(
@@ -196,8 +202,16 @@ export function getCanvasFont(
   fontId: FontFamilyId,
   italic = false
 ): string {
+  const qSize = Math.round(fontSize * 4) / 4;
+  const key = `${qSize}:${fontId}:${italic ? 1 : 0}`;
+  const hit = canvasFontCache.get(key);
+  if (hit) return hit;
+
   const opt = getFontOption(fontId);
-  return `${italic ? 'italic ' : ''}${opt.weight} ${fontSize}px ${opt.family}`;
+  const val = `${italic ? 'italic ' : ''}${opt.weight} ${qSize}px ${opt.family}`;
+  if (canvasFontCache.size > 256) canvasFontCache.clear();
+  canvasFontCache.set(key, val);
+  return val;
 }
 
 export type MotionPresetId =
@@ -296,31 +310,42 @@ export const FLOWER_STYLES: Array<{
   desc: string;
   group: 'botanical' | 'doodle';
 }> = [
-  { id: 'rose', label: 'Rose', desc: 'Velvet spiral bloom', group: 'botanical' },
-  { id: 'sakura', label: 'Sakura', desc: 'Japanese blossom', group: 'botanical' },
-  { id: 'tulip', label: 'Tulip', desc: 'Layered silk cup', group: 'botanical' },
-  { id: 'poppy', label: 'Silk Poppy', desc: 'Crinkled satin bloom', group: 'botanical' },
-  { id: 'cosmos', label: 'Cosmos', desc: 'Airy notched daisy', group: 'botanical' },
-  { id: 'peony', label: 'Peony', desc: 'Ruffled lush bloom', group: 'botanical' },
-  { id: 'camellia', label: 'Camellia', desc: 'Porcelain layered cup', group: 'botanical' },
-  { id: 'lotus', label: 'Lotus', desc: 'Cupped sacred crown', group: 'botanical' },
+  { id: 'rose', label: 'Rose', desc: 'Velvet spiral', group: 'botanical' },
+  { id: 'sakura', label: 'Sakura', desc: 'Japanese petal', group: 'botanical' },
+  { id: 'tulip', label: 'Tulip', desc: 'Layered silk', group: 'botanical' },
+  { id: 'poppy', label: 'Silk Poppy', desc: 'Crinkled satin', group: 'botanical' },
+  { id: 'cosmos', label: 'Cosmos', desc: 'Airy daisy', group: 'botanical' },
+  { id: 'peony', label: 'Peony', desc: 'Ruffled bloom', group: 'botanical' },
+  { id: 'camellia', label: 'Camellia', desc: 'Porcelain cup', group: 'botanical' },
+  { id: 'lotus', label: 'Lotus', desc: 'Sacred crown', group: 'botanical' },
   { id: 'dahlia', label: 'Dahlia', desc: 'Pompon rosette', group: 'botanical' },
-  { id: 'doodle', label: 'Ink Rose', desc: 'Swirled sketch rose', group: 'doodle' },
-  { id: 'doodle-daisy', label: 'Sketch Daisy', desc: 'Loose ink daisy', group: 'doodle' },
-  { id: 'wildflower', label: 'Wild Mix', desc: 'All 11 flora species', group: 'botanical' },
+  { id: 'doodle', label: 'Ink Rose', desc: 'Sketch spiral', group: 'doodle' },
+  { id: 'doodle-daisy', label: 'Sketch Daisy', desc: 'Loose ink', group: 'doodle' },
+  { id: 'wildflower', label: 'Wild Mix', desc: 'All 11 flora', group: 'botanical' },
 ];
 
+const rgbCache = new Map<string, { r: number; g: number; b: number }>();
+const rgbaCache = new Map<string, string>();
+const mixHexCache = new Map<string, string>();
+const luminanceCache = new Map<string, number>();
+
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const clean = hex.replace('#', '');
+  const cached = rgbCache.get(hex);
+  if (cached) return cached;
+
+  const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
   const full = clean.length === 3
-    ? clean.split('').map((c) => c + c).join('')
+    ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
     : clean;
   const num = parseInt(full, 16);
-  return {
+  const rgb = {
     r: (num >> 16) & 255,
     g: (num >> 8) & 255,
     b: num & 255,
   };
+  if (rgbCache.size > 512) rgbCache.clear();
+  rgbCache.set(hex, rgb);
+  return rgb;
 }
 
 export function rgbToHex(r: number, g: number, b: number): string {
@@ -330,27 +355,54 @@ export function rgbToHex(r: number, g: number, b: number): string {
 
 export function mixHex(hexA: string, hexB: string, t: number): string {
   const k = Math.max(0, Math.min(1, t));
+  if (k <= 0.002) return hexA;
+  if (k >= 0.998) return hexB;
+
+  const qk = Math.round(k * 200);
+  const key = `${hexA}|${hexB}|${qk}`;
+  const hit = mixHexCache.get(key);
+  if (hit) return hit;
+
   const a = hexToRgb(hexA);
   const b = hexToRgb(hexB);
-  return rgbToHex(
-    a.r + (b.r - a.r) * k,
-    a.g + (b.g - a.g) * k,
-    a.b + (b.b - a.b) * k
+  const ratio = qk / 200;
+  const out = rgbToHex(
+    a.r + (b.r - a.r) * ratio,
+    a.g + (b.g - a.g) * ratio,
+    a.b + (b.b - a.b) * ratio
   );
+  if (mixHexCache.size > 1024) mixHexCache.clear();
+  mixHexCache.set(key, out);
+  return out;
 }
 
 export function rgba(hex: string, alpha: number): string {
+  const a = Math.max(0, Math.min(1, alpha));
+  const qa = Math.round(a * 1000) / 1000;
+  const key = `${hex}|${qa}`;
+  const hit = rgbaCache.get(key);
+  if (hit) return hit;
+
   const { r, g, b } = hexToRgb(hex);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  const out = `rgba(${r}, ${g}, ${b}, ${qa})`;
+  if (rgbaCache.size > 2048) rgbaCache.clear();
+  rgbaCache.set(key, out);
+  return out;
 }
 
 export function relativeLuminance(hex: string): number {
+  const cached = luminanceCache.get(hex);
+  if (cached !== undefined) return cached;
+
   const { r, g, b } = hexToRgb(hex);
   const toLinear = (v: number) => {
     const s = v / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   };
-  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  const lum = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  if (luminanceCache.size > 512) luminanceCache.clear();
+  luminanceCache.set(hex, lum);
+  return lum;
 }
 
 export function getGlassTheme(palette: GardenPalette): GlassThemeTokens {
