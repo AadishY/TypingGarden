@@ -525,7 +525,8 @@ export function deflectPrevLetterStems(
     }
 
     const len = Math.hypot(stem.reachX, stem.reachY) || 0.55;
-    const isDownwardStem = stem.reachY > 0.08 || stem.curveStyle === 'under-swag';
+    const isDownwardStem =
+      stem.reachY > 0.08 || stem.curveStyle === 'under-swag' || stem.curveStyle === 'top-drape';
 
     // Keep downward stems gracefully curved BELOW-left rather than flipping every stem onto the top!
     const targetAngle = isDownwardStem
@@ -552,8 +553,9 @@ export function deflectPrevLetterStems(
     nextReachX = cleared.reachX;
     nextReachY = cleared.reachY;
     const deflectedLen = Math.hypot(nextReachX, nextReachY);
-    if (deflectedLen > 0.50) {
-      const cap = 0.50 / deflectedLen;
+    const maxDeflect = Math.max(0.50, len * 0.96);
+    if (deflectedLen > maxDeflect) {
+      const cap = maxDeflect / deflectedLen;
       nextReachX *= cap;
       nextReachY *= cap;
     }

@@ -94,6 +94,12 @@ export interface TypeGardenCanvasHandle {
   exportSVG: (formatId?: ExportFormatId) => void;
   focusInput: () => void;
   getCurrentText: () => string;
+  getExportSnapshot: () => {
+    letters: GardenState['letters'];
+    stampedFlowers: StampedFlower[];
+    width: number;
+    height: number;
+  };
 }
 
 interface TypeGardenCanvasProps {
@@ -847,6 +853,12 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         inputRef.current?.focus({ preventScroll: true });
       },
       getCurrentText: () => getGardenMetrics(stateRef.current).text.trim(),
+      getExportSnapshot: () => ({
+        letters: stateRef.current.letters.filter((l) => l.status === 'active'),
+        stampedFlowers: stampedFlowersRef.current.filter((sf) => sf.status === 'active'),
+        width: sizeRef.current.w,
+        height: sizeRef.current.h,
+      }),
     }));
 
     // Re-layout when switching modes, sentence, font family, or italic style
@@ -900,7 +912,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       settings.boilStrength,
     ]);
 
-    // Live-update foliage & bloom density across ALL active letters immediately as the user drags the slider
+    // Live-update foliage density & max length randomness across ALL active letters immediately as sliders move
     const densityMountedRef = useRef(false);
     useEffect(() => {
       if (!densityMountedRef.current) {
@@ -924,7 +936,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         wakeLoopRef.current?.();
         syncMetrics();
       }
-    }, [settings.density]);
+    }, [settings.density, settings.vineLength]);
 
     // Main canvas lifecycle, visualViewport mobile keyboard tracking, and animation loop
     useEffect(() => {

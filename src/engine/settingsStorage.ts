@@ -82,7 +82,7 @@ export function sanitizeUserPreferences(raw: unknown): StoredUserPreferences {
       textStyle,
       italic: bool(rawSettings.italic, defaults.settings.italic),
       vinesEnabled: bool(rawSettings.vinesEnabled, defaults.settings.vinesEnabled),
-      vineLength: Math.round(num(rawSettings.vineLength, defaults.settings.vineLength, 0.5, 1.6) * 100) / 100,
+      vineLength: Math.round(num(rawSettings.vineLength, defaults.settings.vineLength, 0.5, 2.2) * 100) / 100,
     },
     paletteIndex,
     soundMuted: bool(obj.soundMuted, defaults.soundMuted),

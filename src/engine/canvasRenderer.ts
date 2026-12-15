@@ -481,6 +481,21 @@ export function computeStemGeometry(
       const wave = Math.sin(angle - baseX * 0.0045);
       swayX = wave * fontSize * 0.04;
       swayY = -Math.max(0, wave) * fontSize * 0.045;
+    } else if (posterMotion.preset === 'firefly') {
+      swayX = Math.sin(angle - baseX * 0.0024 + stem.swayPhase * 0.6) * fontSize * 0.036;
+      swayY = Math.cos(angle * 2 + stem.swayPhase * 0.8) * fontSize * 0.015;
+    } else if (posterMotion.preset === 'ripple') {
+      const dxC = baseX - 540;
+      const dyC = baseY - 540;
+      const distN = clamp(Math.hypot(dxC, dyC) / 560, 0, 1);
+      const angC = Math.atan2(dyC, dxC);
+      const w = Math.sin((posterMotion.phase - distN * 0.45) * Math.PI * 2);
+      swayX = Math.cos(angC) * w * fontSize * 0.046;
+      swayY = (Math.sin(angC) * w - Math.max(0, w) * 0.35) * fontSize * 0.042;
+    } else if (posterMotion.preset === 'rain') {
+      const tap = Math.sin(angle * 3 - baseX * 0.008 + stem.swayPhase);
+      swayX = Math.sin(angle - baseX * 0.003) * fontSize * 0.032;
+      swayY = (0.018 + Math.max(0, tap) * 0.036) * fontSize;
     } else {
       swayX = Math.sin(angle + stem.swayPhase) * fontSize * 0.036;
       swayY = Math.cos(angle + stem.swayPhase) * fontSize * 0.015;
@@ -3793,6 +3808,25 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     ctx.restore();
   }
 
+  // Subtle concentric botanical crest ring for Poster 'ripple' loop
+  if (posterMotion?.preset === 'ripple') {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const maxR = Math.max(width, height) * 0.54;
+    for (let ring = 0; ring < 2; ring++) {
+      const rp = (posterMotion.phase + ring * 0.5) % 1;
+      const fade = Math.sin(rp * Math.PI);
+      if (fade <= 0.02) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * (0.08 + rp * 0.92), 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(palette.line, fade * (isLightBg ? 0.14 : 0.22));
+      ctx.lineWidth = Math.max(1.1, (1 - rp * 0.4) * 2.2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // 1. Subtle keystroke luminous pulse rings
   for (const letter of letters) {
     if (letter.char === ' ' || letter.status !== 'active') continue;
@@ -4183,6 +4217,14 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       const xNorm = clamp(fl.tip.x / Math.max(1, width), 0, 1);
       const beamDist = Math.abs((posterMotion.phase * 1.4 - 0.2) - xNorm);
       wavePulse = Math.max(0, 1 - beamDist * 3.4);
+    } else if (posterMotion?.preset === 'ripple') {
+      const rNorm = clamp(
+        Math.hypot(fl.tip.x - width * 0.5, fl.tip.y - height * 0.5) / (Math.max(width, height) * 0.56),
+        0,
+        1
+      );
+      const waveDot = Math.cos((posterMotion.phase - rNorm * 0.55) * Math.PI * 2);
+      wavePulse = Math.pow(Math.max(0, waveDot), 2.4);
     }
 
     // Gentle living petal breathing in sync with botanical sway
@@ -4191,7 +4233,11 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         ? 1
         : 1 + Math.sin(now * 0.0022 + fl.id * 1.37) * 0.026 * fl.bloomProgress;
     const r = fl.radius * livingBreath * (1 + wavePulse * 0.26);
-    const glowBoost = settings.glow + wavePulse * 0.75;
+    const fireflyShimmer =
+      posterMotion?.preset === 'firefly'
+        ? (0.5 + 0.5 * Math.sin(posterMotion.phase * Math.PI * 2 + fl.id * 1.1)) * 0.34
+        : 0;
+    const glowBoost = settings.glow + wavePulse * 0.75 + fireflyShimmer;
     // Gentle downward head-tilt during withering
     const witherTwist = fl.witherProgress * (fl.id % 2 === 0 ? 0.24 : -0.24);
     const witherDropY = easeInOutCubic(fl.witherProgress) * fl.radius * 0.26;
@@ -4242,8 +4288,20 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       ctx.stroke();
     }
 
-    // Subtle fresh dew-shimmer pulse when actively watered
-    if (fl.lastWateredAt && fl.witherProgress < 0.02) {
+    // Subtle fresh dew-shimmer pulse when actively watered or during Spring rain Poster loop
+    if (posterMotion?.preset === 'rain' && fl.witherProgress < 0.02) {
+      const dewCycle = (posterMotion.phase * 2 + (Math.abs(fl.id) % 7) * 0.142857) % 1;
+      if (dewCycle < 0.45) {
+        const wAge = dewCycle / 0.45;
+        const wFade = (1 - wAge) * (1 - wAge);
+        drawSoftGlow(ctx, r * (1.75 + wAge * 0.45), '#7DD3FC', wFade * (isLightBg ? 0.14 : 0.26));
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (0.92 + easeOutCubic(wAge) * 0.65), 0, Math.PI * 2);
+        ctx.strokeStyle = rgba('#7DD3FC', wFade * 0.42);
+        ctx.lineWidth = Math.max(0.85, wFade * 1.5);
+        ctx.stroke();
+      }
+    } else if (fl.lastWateredAt && fl.witherProgress < 0.02) {
       const waterAge = (now - fl.lastWateredAt) / 680;
       if (waterAge >= 0 && waterAge < 1) {
         const wFade = (1 - waterAge) * (1 - waterAge);
@@ -4324,6 +4382,17 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         witherTilt = wEase * (letter.id % 2 === 0 ? 0.12 : -0.12);
         witherSkewX = wEase * (letter.id % 2 === 0 ? 0.16 : -0.16);
       }
+    } else if (posterMotion?.preset === 'ripple') {
+      const lDist = clamp(
+        Math.hypot(letter.x + letter.width * 0.5 - width * 0.5, letter.y - fontSize * 0.34 - height * 0.5) /
+          (Math.max(width, height) * 0.55),
+        0,
+        1
+      );
+      const lCrest = Math.pow(Math.max(0, Math.cos((posterMotion.phase - lDist * 0.55) * Math.PI * 2)), 2);
+      letterAlpha = 1;
+      letterScaleX = 1 + lCrest * 0.052;
+      letterScaleY = 1 + lCrest * 0.052;
     } else if (posterMotion) {
       letterAlpha = 1;
       letterScaleX = 1;

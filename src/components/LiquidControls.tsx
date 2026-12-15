@@ -513,6 +513,23 @@ export const LiquidControls = memo(function LiquidControls({
 
                   <label className="block">
                     <div className="mb-1.5 flex items-center justify-between">
+                      <span style={{ color: glass.textMuted }}>Max length</span>
+                      <span className="tabular-nums">{settings.vineLength.toFixed(1)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.2}
+                      step={0.1}
+                      aria-label="Max stem length randomness"
+                      value={settings.vineLength}
+                      onChange={(e) => onSettingsChange({ vineLength: parseFloat(e.target.value) })}
+                      className="tg-slider w-full"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <div className="mb-1.5 flex items-center justify-between">
                       <span style={{ color: glass.textMuted }}>Keystroke recoil</span>
                       <span className="tabular-nums">{settings.recoil}px</span>
                     </div>

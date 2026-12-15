@@ -68,6 +68,7 @@ export type StemCurveStyle =
   | 'bowl-weave'
   | 'under-swag'
   | 'bottom-wrap'
+  | 'top-drape'
   | 'side-flourish';
 
 export interface StemNode {
@@ -493,7 +494,8 @@ export function generateStemsForLetter(
   prevChar: string | null = null,
   nextChar: string | null = null,
   isMultiLine = false,
-  neighborFlowerTips: Array<{ u: number; v: number }> = []
+  neighborFlowerTips: Array<{ u: number; v: number }> = [],
+  vineLength = 1.0
 ): StemNode[] {
   const rng = createRng(seed);
   const pool = anchors.length > 0 ? anchors : fallbackAnchorsForChar(char);
@@ -541,6 +543,9 @@ export function generateStemsForLetter(
   const candidates = weighted.slice(0, Math.min(20, weighted.length));
   const wRatio = getGlyphWidthRatio(char);
   let frontLargeFlowerCount = 0;
+  let hasBottomWrapOnLetter = false;
+  let hasTopDrapeOnLetter = false;
+  const clampedVineLength = clamp(Number.isFinite(vineLength) ? vineLength : 1.0, 0.5, 2.2);
 
   for (let i = 0; i < stemCount && candidates.length > 0; i++) {
     // Balanced front/back intertwining: ~48% weave in front of letters, ~52% behind
@@ -549,26 +554,42 @@ export function generateStemsForLetter(
     // Gentle vertical compaction in multi-line Speed mode so below-baseline loops stay tidy between rows
     const downReachScale = isMultiLine ? 0.68 : 1.0;
 
-    // Balanced 360° botanical placement: ~50% crown above, ~24% wrap bottom→up, ~16% frame flanks, ~10% drape gently below
+    // 360° botanical placement: predominantly upper arches, flank flourishes, & bowl weaves,
+    // plus VERY FEW bottom-to-top wraps (~10-14%) and VERY FEW top-to-bottom drapes (~10-14%)
     const canGrowBelow = !constraint.blockLower;
     const isEdgeLetter = prevChar === null || prevChar === ' ';
     const roll = rng();
     const balancedZone = (existingActiveCount + i) % 6;
-    let curveStyle: StemCurveStyle;
+    const bottomWrapSlot =
+      !hasBottomWrapOnLetter &&
+      ((existingActiveCount % 4 === 1 && i === 0) ||
+        (i > 0 && (existingActiveCount + i) % 7 === 4 && roll < 0.55));
+    const topDrapeSlot =
+      !hasTopDrapeOnLetter &&
+      canGrowBelow &&
+      ((existingActiveCount % 4 === 3 && i === (stemCount > 1 ? 1 : 0)) ||
+        (i > 0 && (existingActiveCount + i) % 7 === 2 && roll < 0.52));
 
-    if (canGrowBelow && ((i === 1 && roll < 0.28) || (balancedZone === 3 && roll < 0.44))) {
+    let curveStyle: StemCurveStyle;
+    if (bottomWrapSlot) {
+      curveStyle = 'bottom-wrap';
+      hasBottomWrapOnLetter = true;
+    } else if (topDrapeSlot) {
+      curveStyle = 'top-drape';
+      hasTopDrapeOnLetter = true;
+    } else if (canGrowBelow && ((i === 1 && roll < 0.22) || (balancedZone === 3 && roll < 0.36))) {
       curveStyle = 'under-swag';
-    } else if (balancedZone === 2 || balancedZone === 4) {
-      curveStyle = balancedZone === 2 || roll < 0.55 ? 'bottom-wrap' : 'bowl-weave';
     } else if (balancedZone === 0 || (i === 0 && roll < 0.56)) {
-      curveStyle = roll < 0.72 ? 'sweeping-arch' : 'bottom-wrap';
+      curveStyle = roll < 0.78 ? 'sweeping-arch' : 'bowl-weave';
     } else if (balancedZone === 1 || (isEdgeLetter && i === stemCount - 1 && roll < 0.65)) {
-      curveStyle = roll < 0.58 ? 'side-flourish' : 'bowl-weave';
+      curveStyle = roll < 0.60 ? 'side-flourish' : 'bowl-weave';
+    } else if (balancedZone === 2 || balancedZone === 4) {
+      curveStyle = roll < 0.52 ? 'sweeping-arch' : roll < 0.80 ? 'bowl-weave' : 'side-flourish';
     } else {
       curveStyle = roll < 0.68 ? 'sweeping-arch' : 'side-flourish';
     }
 
-    // Pick the anchor whose position best fits this stem's spatial zone (bottom, flank, or crown)
+    // Pick the anchor whose position best fits this stem's spatial zone (bottom, top shoulder, flank, or crown)
     let bestIdx = 0;
     let bestFitness = -Infinity;
     const sampleCount = Math.min(candidates.length, 15);
@@ -582,6 +603,8 @@ export function generateStemsForLetter(
       let zoneFit = 0;
       if (curveStyle === 'under-swag' || curveStyle === 'bottom-wrap') {
         zoneFit = c.v * 2.7 + (curveStyle === 'bottom-wrap' ? Math.abs(c.u - 0.5) * 0.5 : 0);
+      } else if (curveStyle === 'top-drape') {
+        zoneFit = -c.v * 2.5 + Math.abs(c.u - 0.5) * 0.45;
       } else if (curveStyle === 'sweeping-arch') {
         zoneFit = -c.v * 1.35;
       } else if (curveStyle === 'side-flourish') {
@@ -599,37 +622,64 @@ export function generateStemsForLetter(
     chosen.push(anchor);
 
     const crossesGlyph =
-      curveStyle === 'bottom-wrap' || curveStyle === 'bowl-weave' || (isFront && rng() < 0.34);
+      curveStyle === 'bottom-wrap' ||
+      curveStyle === 'top-drape' ||
+      curveStyle === 'bowl-weave' ||
+      (isFront && rng() < 0.34);
 
-    // Organic length randomness: scales from tidy framing at 1.0x to expressive short/medium/long layers at higher density
+    // Organic length randomness:
+    // - density & vineLength raise the MAX length randomness ceiling rather than stretching all stems uniformly
+    // - short shoots stay intimate & compact so every garden mixes short, medium, and occasional sweeping runners
     const densityExcess = Math.max(0, density - 1.0);
+    const lengthExcess = Math.max(0, clampedVineLength - 1.0);
+    const lengthDeficit = Math.max(0, 1.0 - clampedVineLength);
+    const combinedUpperSpread = densityExcess * 0.65 + lengthExcess;
     const isLongVine =
       !isMultiLine &&
       ((i === 0 && (existingActiveCount % 6 === 2 || existingActiveCount % 7 === 5)) ||
-        (densityExcess > 0.2 && rng() < clamp(0.18 + densityExcess * 0.22, 0.18, 0.46)));
+        (combinedUpperSpread > 0.16 &&
+          rng() < clamp(0.16 + combinedUpperSpread * 0.18, 0.16, 0.42)));
     // Very few petite accent flowers nestled delicately right on the letter edge (~1 per 4 letters, or tucked short shoots at higher density)
     const isWordAccent =
       stemCount >= 2 &&
       !isLongVine &&
+      curveStyle !== 'bottom-wrap' &&
+      curveStyle !== 'top-drape' &&
       ((i === stemCount - 1 && existingActiveCount % 4 === 2) ||
         (densityExcess > 0.25 && i > 0 && rng() < 0.26));
 
-    // Add progressive length randomness as density increases so dense gardens have rich depth instead of uniform lengths
+    // Three-tier random length envelope: short stays short while medium/long ceilings scale with vineLength + density
     const lengthBandRoll = rng();
-    const densityLenJitter =
-      densityExcess > 0.05
-        ? lengthBandRoll < 0.30
-          ? 0.72 + rng() * 0.22 // intimate short shoots
-          : lengthBandRoll < 0.66
-            ? 0.94 + rng() * 0.28 // mid-reach framing vines
-            : 1.18 + rng() * (0.28 + densityExcess * 0.26) // sweeping long runners
-        : 0.90 + rng() * 0.22;
+    const lengthTier: 'short' | 'medium' | 'long' =
+      lengthBandRoll < 0.32 ? 'short' : lengthBandRoll < 0.68 ? 'medium' : 'long';
 
-    const vineLenMul = (isWordAccent
-      ? 0.34 + rng() * 0.14
-      : isLongVine
-        ? 0.80 + rng() * (0.16 + densityExcess * 0.20)
-        : 0.54 + rng() * (0.18 + densityExcess * 0.16)) * densityLenJitter;
+    let lenJitter: number;
+    if (lengthDeficit > 0.03) {
+      const shrink = 1.0 - lengthDeficit * 0.52;
+      lenJitter =
+        lengthTier === 'short'
+          ? 0.66 + rng() * 0.20 * shrink
+          : lengthTier === 'medium'
+            ? 0.78 + rng() * 0.24 * shrink
+            : 0.88 + rng() * 0.28 * shrink;
+    } else if (densityExcess > 0.05 || lengthExcess > 0.03) {
+      if (lengthTier === 'short') {
+        lenJitter = 0.70 + rng() * 0.22; // intimate short shoots remain short even at max Length
+      } else if (lengthTier === 'medium') {
+        lenJitter = 0.90 + rng() * (0.24 + densityExcess * 0.18 + lengthExcess * 0.26);
+      } else {
+        lenJitter = 1.12 + rng() * (0.26 + densityExcess * 0.24 + lengthExcess * 0.62);
+      }
+    } else {
+      lenJitter = 0.90 + rng() * 0.22;
+    }
+
+    const vineLenMul =
+      (isWordAccent
+        ? 0.34 + rng() * 0.14
+        : isLongVine
+          ? 0.80 + rng() * (0.16 + densityExcess * 0.16 + lengthExcess * 0.30)
+          : 0.54 + rng() * (0.18 + densityExcess * 0.14 + lengthExcess * 0.24)) * lenJitter;
 
     const outX = anchor.u - 0.5;
     const outY = anchor.v + 0.34;
@@ -671,9 +721,9 @@ export function generateStemsForLetter(
       ctrl2Y = reachY * 0.86 - reachX * 0.78;
     } else if (curveStyle === 'bottom-wrap') {
       const wrapDir = wrapSign;
-      const climbH = (0.30 + rng() * 0.20) * lenScale * vineLenMul;
+      const climbH = Math.max(0.32, (0.34 + rng() * 0.20) * lenScale * vineLenMul);
       const endSide = rng() < 0.62 ? wrapDir : -wrapDir;
-      reachX = endSide * (0.24 + rng() * 0.18) * lenScale * vineLenMul;
+      reachX = endSide * (0.22 + rng() * 0.16) * lenScale * vineLenMul;
       reachY = -climbH;
       len = Math.hypot(reachX, reachY);
       const dipBelow = (canGrowBelow ? 0.22 + rng() * 0.12 : 0.10 + rng() * 0.07) * lenScale * vineLenMul * downReachScale;
@@ -682,6 +732,21 @@ export function generateStemsForLetter(
       ctrl1Y = dipBelow;
       ctrl2X = endSide * (0.48 + rng() * 0.18) * lenScale * vineLenMul - wrapDir * 0.10 * len;
       ctrl2Y = -climbH * (0.48 + rng() * 0.22);
+    } else if (curveStyle === 'top-drape') {
+      let drapeDir = outX < -0.02 ? -1 : outX > 0.02 ? 1 : wrapSign;
+      if (drapeDir < 0 && constraint.blockLeftMid && !constraint.blockRightMid) drapeDir = 1;
+      else if (drapeDir > 0 && constraint.blockRightMid && !constraint.blockLeftMid) drapeDir = -1;
+      const dropH = Math.max(0.30, (0.36 + rng() * 0.20) * lenScale * vineLenMul * downReachScale);
+      const endSide = rng() < 0.64 ? drapeDir : -drapeDir;
+      reachX = endSide * (0.18 + rng() * 0.15) * lenScale * vineLenMul;
+      reachY = dropH;
+      len = Math.hypot(reachX, reachY);
+      const archLift = (0.16 + rng() * 0.10) * lenScale * vineLenMul;
+      // Arch lightly over the top shoulder, then cascade gracefully downward beside/across the flank
+      ctrl1X = drapeDir * (0.44 + rng() * 0.18) * lenScale * vineLenMul;
+      ctrl1Y = -archLift + dropH * 0.12;
+      ctrl2X = endSide * (0.42 + rng() * 0.16) * lenScale * vineLenMul - drapeDir * 0.08 * len;
+      ctrl2Y = dropH * (0.56 + rng() * 0.20);
     } else if (curveStyle === 'under-swag') {
       const sweepDir = outX < -0.04 ? -1 : outX > 0.04 ? 1 : rng() < 0.5 ? -1 : 1;
       len = (0.30 + rng() * 0.18) * lenScale * vineLenMul;
@@ -759,7 +824,7 @@ export function generateStemsForLetter(
     // Determine bloom size upfront so legibility clearance & spacing account for actual petal radius
     const sizeWeight = isWordAccent
       ? 0.42 + rng() * 0.08
-      : curveStyle === 'under-swag'
+      : curveStyle === 'under-swag' || curveStyle === 'top-drape'
         ? 0.86 + rng() * 0.20
         : isLongVine
           ? 1.04 + rng() * 0.16
@@ -773,19 +838,30 @@ export function generateStemsForLetter(
       anchor.v,
       reachX,
       reachY,
-      curveStyle === 'under-swag',
+      curveStyle === 'under-swag' || curveStyle === 'top-drape',
       flowerSize
     );
     reachX = cleared.reachX;
     reachY = cleared.reachY;
 
-    // Refined stem length cap: crisp & compact at 1.0x, smoothly fanning into multi-tier outer layers as density rises
+    // Refined stem length cap: crisp & compact at 1.0x; rising vineLength widens MAX length randomness
+    // while keeping short-tier shoots compact so short, medium, and long stems coexist organically
     const tierOffset = densityExcess > 0.35 ? ((i % 3) - 1) * 0.055 * Math.min(1, densityExcess) : 0;
     const densityReachAllowance = isMultiLine
       ? densityExcess * 0.08
       : densityExcess * (0.09 + rng() * 0.16) + Math.max(0, tierOffset);
-    const maxAllowedReach =
-      (isLongVine ? 0.51 : isMultiLine ? 0.36 : 0.44) + densityReachAllowance;
+    const lengthReachAllowance =
+      lengthDeficit > 0.03
+        ? -lengthDeficit * (isMultiLine ? 0.14 : 0.24)
+        : lengthTier === 'short'
+          ? 0
+          : lengthTier === 'medium'
+            ? lengthExcess * (isMultiLine ? 0.07 : 0.16)
+            : lengthExcess * (isMultiLine ? 0.14 : 0.36);
+    const maxAllowedReach = Math.max(
+      0.18,
+      (isLongVine ? 0.51 : isMultiLine ? 0.36 : 0.44) + densityReachAllowance + lengthReachAllowance
+    );
     const capReach = (limit: number) => {
       const d = Math.hypot(reachX, reachY);
       if (d > limit) {
@@ -843,8 +919,11 @@ export function generateStemsForLetter(
       ];
       for (const delta of searchDeltas) {
         const candAngle = origAngle + delta;
+        const sinC = Math.sin(candAngle);
+        if (curveStyle === 'bottom-wrap' && sinC > -0.35) continue;
+        if (curveStyle === 'top-drape' && sinC < 0.35) continue;
         const candX = Math.cos(candAngle) * baseDist;
-        const candY = Math.sin(candAngle) * baseDist * (Math.sin(candAngle) > 0 ? downReachScale : 1);
+        const candY = sinC * baseDist * (sinC > 0 ? downReachScale : 1);
         const clear = tipDistToExisting(candX, candY);
         const bodyPenalty = isBloomOverlappingLetterBody(char, anchor.u, anchor.v, candX, candY, flowerSize) ? 0.34 : 0;
         const score = clear - bodyPenalty - Math.abs(delta) * 0.012;
@@ -884,7 +963,7 @@ export function generateStemsForLetter(
         ctrl1Y = rC1.y;
         ctrl2X = rC2.x;
         ctrl2Y = rC2.y;
-        capReach(Math.min(0.84, maxAllowedReach + 0.05));
+        capReach(Math.min(0.98, maxAllowedReach + 0.045));
         currentClear = tipDistToExisting(reachX, reachY);
       }
     }
@@ -897,12 +976,12 @@ export function generateStemsForLetter(
         anchor.v,
         reachX,
         reachY,
-        curveStyle === 'under-swag',
+        curveStyle === 'under-swag' || curveStyle === 'top-drape',
         flowerSize
       );
       reachX = reCleared.reachX;
       reachY = reCleared.reachY;
-      capReach(Math.min(0.84, maxAllowedReach + 0.05));
+      capReach(Math.min(0.98, maxAllowedReach + 0.045));
       currentClear = tipDistToExisting(reachX, reachY);
     }
 
@@ -1119,7 +1198,8 @@ export function addLetterToGarden(
         prevChar,
         null,
         existingActive > 16,
-        neighborFlowerTips
+        neighborFlowerTips,
+        settings.vineLength
       );
 
   const added: GardenLetter = {
@@ -2909,7 +2989,8 @@ export function rebuildGardenForDensity(
       prevChar,
       nextChar,
       isMultiLine,
-      neighborFlowerTips
+      neighborFlowerTips,
+      settings.vineLength
     );
 
     // Preserve hydration state on overlapping root indices, and smoothly grow-in newly added stems live!

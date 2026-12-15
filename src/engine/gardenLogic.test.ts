@@ -128,7 +128,10 @@ test('default garden settings enable boil at 40% boilStrength, add sakura, and e
   assert.equal(PALETTES.some((p) => p.id === 'mint'), true);
   assert.equal(PALETTES.some((p) => p.id === 'cobalt'), true);
   assert.equal(PALETTES.some((p) => p.id === 'obsidian'), true);
-  assert.equal(MOTION_PRESETS.length, 9);
+  assert.equal(MOTION_PRESETS.length, 12);
+  assert.equal(MOTION_PRESETS.some((p) => p.id === 'firefly'), true);
+  assert.equal(MOTION_PRESETS.some((p) => p.id === 'ripple'), true);
+  assert.equal(MOTION_PRESETS.some((p) => p.id === 'rain'), true);
   assert.equal(mixHex('#000000', '#FFFFFF', 0.5).toLowerCase(), '#808080');
 });
 
@@ -1445,4 +1448,200 @@ test('zero-allocation Bezier evaluators and reusable watering buffers match allo
   assert.equal(returnedDrops, targetDrops);
   assert.deepEqual(targetDrops, freshDrops);
 });
+
+test('vineLength slider controls max length randomness (keeping short stems mixed in) and live rebuild + vertical wrap placements stay restrained', () => {
+  const buildWord = (phrase: string, vineLength: number, density = 1.3) => {
+    let st = createInitialGardenState();
+    const cfg = { ...DEFAULT_GARDEN_SETTINGS, density, vineLength };
+    for (const ch of phrase) {
+      st =
+        ch === ' '
+          ? addSpaceToGarden(st, 1000).state
+          : addLetterToGarden(st, ch, fallbackAnchorsForChar(ch), 1000, cfg).state;
+    }
+    return st;
+  };
+
+  const compactState = buildWord('botanical', 0.6);
+  const defaultState = buildWord('botanical', 1.0);
+  const longMaxState = buildWord('botanical', 2.2);
+
+  const lensOf = (st: typeof compactState) =>
+    st.letters.flatMap((l) => l.stems).map((s) => Math.hypot(s.reachX, s.reachY));
+  const compactLens = lensOf(compactState);
+  const defaultLens = lensOf(defaultState);
+  const longMaxLens = lensOf(longMaxState);
+
+  const compactMax = Math.max(...compactLens);
+  const defaultMax = Math.max(...defaultLens);
+  const longMax = Math.max(...longMaxLens);
+  const longMin = Math.min(...longMaxLens);
+
+  assert.ok(
+    longMax > defaultMax + 0.14 && defaultMax > compactMax,
+    `max stem length should scale with Length slider (compact=${compactMax.toFixed(3)}, default=${defaultMax.toFixed(3)}, max=${longMax.toFixed(3)})`
+  );
+  // Crucial requirement: increasing length raises MAX randomness, NOT making every stem long!
+  assert.ok(
+    longMaxLens.some((l) => l < 0.36),
+    `2.2x Length must keep intimate short stems mixed in rather than stretching all stems uniformly (min=${longMin.toFixed(3)})`
+  );
+  assert.ok(
+    longMax - longMin >= 0.34,
+    `2.2x Length should produce strong length variance between short and long vines (spread=${(longMax - longMin).toFixed(3)})`
+  );
+
+  // Live rebuild when vineLength slider moves updates stem reaches immediately
+  const liveUpdated = rebuildGardenForDensity(
+    defaultState,
+    1.3,
+    { ...DEFAULT_GARDEN_SETTINGS, density: 1.3, vineLength: 2.2 },
+    fallbackAnchorsForChar,
+    2500
+  );
+  assert.equal(liveUpdated, true);
+  assert.ok(
+    Math.max(...lensOf(defaultState)) > defaultMax + 0.12,
+    'live rebuild should immediately expand max stem reach when Max length increases'
+  );
+
+  // Sparse vertical placements: very few bottom-to-top (bottom-wrap) AND very few top-to-bottom (top-drape)
+  const phraseStems = buildWord('garden bloom', 1.0, 1.0).letters.flatMap((l) => l.stems);
+  const bottomWraps = phraseStems.filter((s) => s.curveStyle === 'bottom-wrap');
+  const topDrapes = phraseStems.filter((s) => s.curveStyle === 'top-drape');
+  assert.ok(bottomWraps.length >= 1, `expected at least 1 bottom-to-top wrap, got ${bottomWraps.length}`);
+  assert.ok(topDrapes.length >= 1, `expected at least 1 top-to-bottom drape, got ${topDrapes.length}`);
+  assert.ok(
+    bottomWraps.length <= Math.ceil(phraseStems.length * 0.24),
+    `bottom-to-top wraps should stay very few (${bottomWraps.length}/${phraseStems.length})`
+  );
+  assert.ok(
+    topDrapes.length <= Math.ceil(phraseStems.length * 0.24),
+    `top-to-bottom drapes should stay very few (${topDrapes.length}/${phraseStems.length})`
+  );
+  assert.ok(
+    bottomWraps.every((s) => s.reachY < -0.14),
+    'bottom-wrap stems should climb bottom-to-top (negative reachY)'
+  );
+  assert.ok(
+    topDrapes.every((s) => s.reachY > 0.14),
+    'top-drape stems should cascade top-to-bottom (positive reachY)'
+  );
+
+  // Settings storage preserves full 0.5..2.2 range
+  const prefs = sanitizeUserPreferences({ settings: { vineLength: 2.2 } });
+  assert.equal(prefs.settings.vineLength, 2.2);
+});
+
+test('HTML export preserves live stem/watered/stamped placements, 11 botanical flower geometries, silky ambient glow, and valid JS', () => {
+  // 1. Build a live garden state with custom anchor/reach, watered branch, side flower, and double-tap stamp
+  let liveState = createInitialGardenState();
+  for (const ch of 'rose') {
+    liveState = addLetterToGarden(
+      liveState,
+      ch,
+      fallbackAnchorsForChar(ch),
+      1000,
+      { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'rose' }
+    ).state;
+  }
+  liveState.letters.forEach((l, idx) => {
+    l.x = 300 + idx * 110;
+    l.y = 440;
+    l.targetX = l.x;
+    l.targetY = l.y;
+    l.width = 92;
+  });
+
+  const targetLetter = liveState.letters[0];
+  const rootStem = targetLetter.stems[0];
+  rootStem.reachX = 0.4321;
+  rootStem.reachY = -0.3456;
+  rootStem.waterLevel = 1.65;
+  rootStem.sideFlowers = [
+    {
+      t: 0.62,
+      side: 1,
+      angle: 0.55,
+      size: 0.088,
+      rotation: 0.4,
+      variant: 'peony',
+      petalSeed: 777,
+      stalkLen: 0.14,
+      bornAt: 1500,
+    },
+  ];
+  const childBranch = {
+    ...rootStem,
+    id: 88888,
+    parentStemId: rootStem.id,
+    parentAttachT: 0.78,
+    branchDepth: 1,
+    reachX: 0.275,
+    reachY: -0.225,
+    flowerVariant: 'camellia' as const,
+  };
+  targetLetter.stems.push(childBranch);
+
+  const liveStamp = createStampedFlower(42, 640, 260, 1200, 140, 'sakura');
+  const html = buildStandaloneHtml({
+    text: 'rose',
+    paletteIndex: 2,
+    flowerStyle: 'rose',
+    fontId: 'cormorant',
+    textStyle: 'prism',
+    glow: 0.75,
+    formatId: '1:1',
+    letters: liveState.letters,
+    stampedFlowers: [liveStamp],
+    sourceWidth: 1280,
+    sourceHeight: 800,
+  });
+
+  // 2. Verify exact live snapshot coordinates, watered continuation branch, side flower, and stamp are serialized
+  assert.ok(html.includes('"rx":0.4321'), 'live stem reachX must be preserved in exported HTML');
+  assert.ok(html.includes('"ry":-0.3456'), 'live stem reachY must be preserved in exported HTML');
+  assert.ok(html.includes('"wl":1.65'), 'stem hydration level must be preserved in exported HTML');
+  assert.ok(html.includes(`"pid":${rootStem.id}`), 'watered continuation branch parentStemId must be preserved');
+  assert.ok(html.includes('"vr":"peony"'), 'watered side flower must be preserved');
+  assert.ok(html.includes('"vr":"camellia"'), 'continuation branch flower variant must be preserved');
+  assert.ok(html.includes('"vr":"sakura"') && html.includes('"stamps":[{'), 'stamped flowers must be serialized');
+
+  // 3. Verify ambient mode background uses non-blended chromatic glow layers (no muddy mix-blend-mode artifacts)
+  assert.ok(!html.includes('mix-blend-mode'), 'HTML ambient background must not use CSS mix-blend-mode');
+  assert.ok(!html.includes('mixBlendMode'), 'HTML ambient script must not set mixBlendMode');
+  assert.ok(html.includes('warmMix') && html.includes('coolMix') && html.includes('harmonicMid'));
+  assert.ok(html.includes('id="tg-aura-rim"') && html.includes('id="tg-aura-mobile"'));
+
+  // 4. Verify all 11 faithful botanical flower species & key geometric details exist
+  for (const species of [
+    'rose',
+    'sakura',
+    'tulip',
+    'poppy',
+    'lotus',
+    'dahlia',
+    'cosmos',
+    'doodle-daisy',
+    'doodle',
+    'camellia',
+    'peony',
+  ]) {
+    assert.ok(html.includes(`'${species}'`), `HTML export must include flower species "${species}"`);
+  }
+  assert.ok(html.includes('lobeCount = 6') && html.includes('drawPetalVeins'), 'HTML rose & petals should carry full botanical contours and veins');
+  assert.ok(html.includes('computeStaticBounds'), 'HTML layout should center full botanical bounds on framed aspect ratios');
+
+  // 5. Verify embedded <script> parses cleanly as valid JavaScript
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch && scriptMatch[1], 'HTML export must include an embedded script block');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'embedded HTML JavaScript must be 100% syntax-valid');
+
+  // 6. Verify seedOffset produces distinct deterministic Poster fallback layouts
+  const htmlSeed7 = buildStandaloneHtml({ text: 'bloom', seedOffset: 7 });
+  const htmlSeed19 = buildStandaloneHtml({ text: 'bloom', seedOffset: 19 });
+  assert.notEqual(htmlSeed7, htmlSeed19, 'distinct Poster seedOffset values should generate distinct HTML stems');
+});
+
+
 

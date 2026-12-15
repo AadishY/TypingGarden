@@ -251,7 +251,10 @@ export type MotionPresetId =
   | 'scatter'
   | 'visit'
   | 'drift'
-  | 'sunbeam';
+  | 'sunbeam'
+  | 'firefly'
+  | 'ripple'
+  | 'rain';
 
 export interface MotionPreset {
   id: MotionPresetId;
@@ -330,6 +333,9 @@ export const MOTION_PRESETS: MotionPreset[] = [
   { id: 'visit', label: 'Visitor', sub: 'Butterfly visits · 7s', durationMs: 7000 },
   { id: 'drift', label: 'Petal drift', sub: 'Swirling petals · 5s', durationMs: 5000 },
   { id: 'sunbeam', label: 'Sunbeam', sub: 'Golden bloom wave · 5s', durationMs: 5000 },
+  { id: 'firefly', label: 'Fireflies', sub: 'Glowing dusk · 6s', durationMs: 6000 },
+  { id: 'ripple', label: 'Bloom ripple', sub: 'Radial crest · 5s', durationMs: 5000 },
+  { id: 'rain', label: 'Spring rain', sub: 'Shower & dew · 5s', durationMs: 5000 },
 ];
 
 export const FLOWER_STYLES: Array<{

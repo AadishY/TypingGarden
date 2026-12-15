@@ -296,6 +296,7 @@ export default function App() {
 
   const handleExportHTML = useCallback((formatId: ExportFormatId = 'canvas') => {
     soundEngine.playUiTick();
+    const snapshot = mode !== 'poster' ? typeCanvasRef.current?.getExportSnapshot() : undefined;
     const currentText =
       mode === 'poster'
         ? posterText.trim() || 'in bloom'
@@ -314,6 +315,10 @@ export default function App() {
       boil: settings.boil,
       boilStrength: settings.boilStrength,
       formatId,
+      letters: snapshot?.letters,
+      stampedFlowers: snapshot?.stampedFlowers,
+      sourceWidth: snapshot?.width,
+      sourceHeight: snapshot?.height,
     });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { motion } from 'motion/react';
-import { ChevronDown, RefreshCw } from 'lucide-react';
+import { ChevronDown, Pause, Play, RefreshCw } from 'lucide-react';
 import {
   type Butterfly,
   type FallingPetal,
@@ -9,6 +9,8 @@ import {
   type PerchPoint,
   type PollenMote,
   type ShearSpark,
+  type WaterDrop,
+  type WaterSplash,
   addLetterToGarden,
   addSpaceToGarden,
   createInitialGardenState,
@@ -22,6 +24,8 @@ import {
   renderGardenFrame,
 } from '../engine/canvasRenderer';
 import { encodeAnimatedGif } from '../engine/gifEncoder';
+import { buildStandaloneHtml } from '../engine/standaloneHtml';
+import { soundEngine } from '../engine/soundEngine';
 import {
   FLOWER_STYLES,
   FONT_OPTIONS,
@@ -73,6 +77,7 @@ export function PosterStudio({
   const [seed, setSeed] = useState(7);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [fontsExpanded, setFontsExpanded] = useState(false);
   const [stillFormat, setStillFormat] = useState<ExportFormatId>('1:1');
 
@@ -82,6 +87,9 @@ export function PosterStudio({
   const fontSizeRef = useRef(155);
   const perchesRef = useRef<PerchPoint[]>([]);
   const loopPetalsRef = useRef<FallingPetal[]>([]);
+  const loopMotesRef = useRef<PollenMote[]>([]);
+  const loopDropsRef = useRef<WaterDrop[]>([]);
+  const loopSplashesRef = useRef<WaterSplash[]>([]);
   const visitorFliesRef = useRef<Butterfly[]>([]);
   const previewSizeRef = useRef<number>(
     typeof window !== 'undefined' && window.innerWidth < 768 ? 720 : 1080
@@ -100,6 +108,8 @@ export function PosterStudio({
   const settingsRef = useRef(settings);
   const presetRef = useRef(activePreset);
   const busyRef = useRef(false);
+  const pausedRef = useRef(false);
+  const pausedPhaseRef = useRef(0);
 
   if (paletteRef.current.id !== palette.id) {
     paletteTransitionRef.current = {
@@ -113,6 +123,7 @@ export function PosterStudio({
   settingsRef.current = settings;
   presetRef.current = activePreset;
   busyRef.current = busy;
+  pausedRef.current = paused;
 
   // Rebuild deterministic poster garden whenever words, seed, density, or flower style change
   useEffect(() => {
@@ -180,7 +191,7 @@ export function PosterStudio({
         })
         .catch(() => {});
     }
-  }, [text, seed, settings.density, settings.flowerStyle, settings.fontId, settings.italic]);
+  }, [text, seed, settings.density, settings.vineLength, settings.flowerStyle, settings.fontId, settings.italic]);
 
   const renderPosterPhase = (
     targetCtx: CanvasRenderingContext2D,
@@ -278,6 +289,75 @@ export function PosterStudio({
       });
     }
 
+    // Compute glowing Lissajous fireflies for 'firefly' preset (100% seamless loop)
+    const loopMotes = loopMotesRef.current;
+    loopMotes.length = 0;
+    if (preset.id === 'firefly') {
+      const pal = paletteRef.current;
+      const theta = phase * Math.PI * 2;
+      for (let i = 0; i < 18; i++) {
+        const cx = 140 + ((i * 211 + 67) % 800);
+        const cy = 180 + ((i * 157 + 113) % 720);
+        const rx = 55 + (i % 4) * 28;
+        const ry = 38 + ((i + 1) % 3) * 26;
+        const hx = 1 + (i % 2);
+        const hy = 1 + ((i + 1) % 3);
+        const shift = i * 0.72;
+        const lifeFrac = (phase * 2 + i * 0.17) % 1;
+        loopMotes.push({
+          x: cx + Math.sin(theta * hx + shift) * rx,
+          y: cy + Math.cos(theta * hy + shift * 1.3) * ry,
+          vx: 0,
+          vy: 0,
+          radius: 2.0 + (i % 3) * 0.55,
+          life: 8 + lifeFrac * 84,
+          maxLife: 100,
+          color: i % 3 === 0 ? '#FDE68A' : i % 2 === 0 ? pal.line : pal.flower,
+          phase: i * 1.15,
+        });
+      }
+    }
+
+    // Compute seamless diagonal spring rain droplets + splash rings for 'rain' preset
+    const loopDrops = loopDropsRef.current;
+    const loopSplashes = loopSplashesRef.current;
+    loopDrops.length = 0;
+    loopSplashes.length = 0;
+    if (preset.id === 'rain') {
+      for (let i = 0; i < 26; i++) {
+        const p = (phase * 3 + i / 26) % 1;
+        const startX = 110 + ((i * 193 + 47) % 980);
+        const startY = -60 + ((i * 89) % 180);
+        loopDrops.push({
+          x: startX - p * 120,
+          y: startY + p * 1140,
+          vx: -46,
+          vy: 380,
+          radius: 1.55 + (i % 3) * 0.32,
+          alpha: 0.78,
+          life: 0.12 + p * 0.76,
+          maxLife: 1.0,
+          stretch: 2.35 + (i % 2) * 0.45,
+        });
+      }
+      for (let i = 0; i < 8; i++) {
+        const sp = (phase * 3 + i * 0.125) % 1;
+        const sx = 170 + ((i * 179 + 95) % 740);
+        const sy = 560 + ((i * 131 + 40) % 340);
+        loopSplashes.push({
+          x: sx,
+          y: sy,
+          vx: 0,
+          vy: 0,
+          radius: 4 + sp * (20 + (i % 3) * 5),
+          maxRadius: 28,
+          life: sp * 0.48,
+          maxLife: 0.52,
+          kind: 'ring',
+        });
+      }
+    }
+
     const pal = collectPerches ? displayPaletteRef.current : paletteRef.current;
     let isPaletteTransitioning = false;
     let backdropTransition: { from: GardenPalette; to: GardenPalette; progress: number } | undefined;
@@ -311,9 +391,11 @@ export function PosterStudio({
       settings: settingsRef.current,
       pointer: null,
       petals: loopPetals,
-      motes: EMPTY_MOTES,
+      motes: loopMotes,
       sparks: EMPTY_SPARKS,
       butterflies: visitorFlies,
+      waterDrops: loopDrops.length > 0 ? loopDrops : undefined,
+      waterSplashes: loopSplashes.length > 0 ? loopSplashes : undefined,
       posterMotion: {
         preset: preset.id,
         phase,
@@ -350,7 +432,8 @@ export function PosterStudio({
     let yieldTimer = 0;
     let disposed = false;
     let scheduled = true;
-    const startT = performance.now();
+    let accumPhaseMs = 0;
+    let prevT = performance.now();
 
     const loop = (now: number) => {
       if (disposed) return;
@@ -359,6 +442,7 @@ export function PosterStudio({
         return;
       }
       if (busyRef.current) {
+        prevT = now;
         yieldTimer = window.setTimeout(() => {
           if (!disposed && !document.hidden) rafId = requestAnimationFrame(loop);
           else scheduled = false;
@@ -366,17 +450,23 @@ export function PosterStudio({
         return;
       }
       const preset = presetRef.current;
-      const phase = ((now - startT) % preset.durationMs) / preset.durationMs;
+      const dtMs = Math.min(80, Math.max(0, now - prevT));
+      prevT = now;
+      if (!pausedRef.current) {
+        accumPhaseMs = (accumPhaseMs + dtMs) % preset.durationMs;
+        pausedPhaseRef.current = accumPhaseMs / preset.durationMs;
+      }
+      const phase = pausedPhaseRef.current;
 
       const frameStart = performance.now();
       renderPosterPhase(ctx, previewSizeRef.current, phase, now, preset, true);
       const renderMs = performance.now() - frameStart;
 
-      if (renderMs > 22) {
+      if (renderMs > 22 || pausedRef.current) {
         yieldTimer = window.setTimeout(() => {
           if (!disposed && !document.hidden) rafId = requestAnimationFrame(loop);
           else scheduled = false;
-        }, Math.min(54, Math.round(renderMs * 0.55)));
+        }, pausedRef.current ? 120 : Math.min(54, Math.round(renderMs * 0.55)));
       } else {
         rafId = requestAnimationFrame(loop);
       }
@@ -385,6 +475,7 @@ export function PosterStudio({
     const onVisibilityChange = () => {
       if (!document.hidden && !scheduled && !disposed) {
         scheduled = true;
+        prevT = performance.now();
         rafId = requestAnimationFrame(loop);
       }
     };
@@ -399,6 +490,9 @@ export function PosterStudio({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       contourCacheRef.current.dispose();
       loopPetalsRef.current.length = 0;
+      loopMotesRef.current.length = 0;
+      loopDropsRef.current.length = 0;
+      loopSplashesRef.current.length = 0;
       visitorFliesRef.current.length = 0;
       perchesRef.current.length = 0;
       cv.width = 0;
@@ -532,6 +626,34 @@ export function PosterStudio({
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     downloadBlob(blob, `type-garden-poster-${seed}.svg`);
     setStatus('Saved vector SVG');
+  };
+
+  const exportPosterHTML = () => {
+    soundEngine.playUiTick();
+    const targetFormat = stillFormat === 'canvas' ? '1:1' : stillFormat;
+    const html = buildStandaloneHtml({
+      text: text.trim() || 'in bloom',
+      paletteIndex,
+      flowerStyle: settingsRef.current.flowerStyle,
+      fontId: settingsRef.current.fontId,
+      textStyle: settingsRef.current.textStyle,
+      italic: settingsRef.current.italic,
+      glow: settingsRef.current.glow,
+      density: settingsRef.current.density,
+      vinesEnabled: settingsRef.current.vinesEnabled,
+      vineLength: settingsRef.current.vineLength,
+      boil: settingsRef.current.boil,
+      boilStrength: settingsRef.current.boilStrength,
+      formatId: targetFormat,
+      letters: lettersRef.current,
+      sourceWidth: 1080,
+      sourceHeight: 1080,
+      seedOffset: seed,
+    });
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const slug = targetFormat.replace(':', 'x');
+    downloadBlob(blob, `type-garden-poster-${slug}.html`);
+    setStatus(`Saved ${targetFormat} HTML embed`);
   };
 
   const exportPosterGIF = async () => {
@@ -729,11 +851,31 @@ export function PosterStudio({
         className="tg-scroll order-2 flex flex-col gap-5 border-t p-5 pb-10 backdrop-blur-md transition-[background-color,border-color,color] duration-500 ease-out md:order-1 md:h-full md:gap-6 md:overflow-y-auto md:overscroll-contain md:border-t-0 md:border-r md:p-6 md:pt-16 md:pb-6 md:backdrop-blur-2xl"
         style={panelVars}
       >
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight">Poster</h1>
-          <p className="mt-1 text-xs tracking-[0.04em] transition-colors duration-500" style={{ color: glass.textMuted }}>
-            1080 × 1080 · {(activePreset.durationMs / 1000).toFixed(0)}s loop
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-3xl font-bold tracking-tight">Poster</h1>
+            <p className="mt-1 text-xs tracking-[0.04em] transition-colors duration-500" style={{ color: glass.textMuted }}>
+              1080 × 1080 · {(activePreset.durationMs / 1000).toFixed(0)}s loop
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-pressed={paused}
+            aria-label={paused ? 'Play poster loop' : 'Pause poster loop'}
+            onClick={() => {
+              soundEngine.playUiTick();
+              setPaused((prev) => !prev);
+            }}
+            className="liquid-glass-button mt-1 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs whitespace-nowrap"
+            style={{
+              borderColor: glass.border,
+              backgroundColor: 'transparent',
+              color: glass.textPrimary,
+            }}
+          >
+            {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+            <span>{paused ? 'Play' : 'Pause'}</span>
+          </button>
         </div>
 
         {/* Words input */}
@@ -761,7 +903,10 @@ export function PosterStudio({
           />
           <button
             type="button"
-            onClick={() => setSeed((s) => s + 1)}
+            onClick={() => {
+              soundEngine.playUiTick();
+              setSeed((s) => s + 1);
+            }}
             className="liquid-glass-button inline-flex w-fit cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs tracking-[0.04em]"
             style={{
               borderColor: glass.border,
@@ -892,8 +1037,9 @@ export function PosterStudio({
 
         {/* Motion presets */}
         <div className="flex flex-col gap-2.5">
-          <div className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
-            Motion
+          <div className="flex items-center justify-between text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
+            <span>Motion</span>
+            <span className="text-[10.5px] opacity-80">{MOTION_PRESETS.length} loops</span>
           </div>
           <div className="grid grid-cols-2 gap-2">
             {MOTION_PRESETS.map((p) => {
@@ -906,17 +1052,21 @@ export function PosterStudio({
                   type="button"
                   aria-pressed={active}
                   data-active={active ? 'true' : 'false'}
-                  onClick={() => setPresetId(p.id)}
-                  className="liquid-glass-button flex cursor-pointer flex-col gap-1 rounded-xl border px-3 py-2.5 text-left"
+                  onClick={() => {
+                    soundEngine.playUiTick();
+                    setPresetId(p.id);
+                    if (paused) setPaused(false);
+                  }}
+                  className="liquid-glass-button flex cursor-pointer flex-col gap-1 rounded-xl border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2"
                   style={{
                     borderColor: active ? glass.borderStrong : glass.border,
                     backgroundColor: active ? glass.surfaceActive : 'transparent',
                     color: active ? activeText : glass.textPrimary,
                   }}
                 >
-                  <span className="text-xs font-medium">{p.label}</span>
+                  <span className="text-xs font-medium whitespace-nowrap">{p.label}</span>
                   <span
-                    className="text-[11px] transition-colors duration-500"
+                    className="text-[11px] whitespace-nowrap transition-colors duration-500"
                     style={{ color: active ? activeSub : glass.textMuted }}
                   >
                     {p.sub}
@@ -1053,32 +1203,51 @@ export function PosterStudio({
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               disabled={busy}
-              onClick={exportPosterPNG}
-              className="liquid-glass-button cursor-pointer rounded-full border px-3 py-2.5 text-xs tracking-[0.04em]"
+              onClick={() => {
+                soundEngine.playUiTick();
+                exportPosterPNG();
+              }}
+              className="liquid-glass-button cursor-pointer rounded-full border px-2.5 py-2.5 text-xs whitespace-nowrap tracking-[0.04em]"
               style={{
                 borderColor: glass.border,
                 backgroundColor: 'transparent',
                 color: glass.textPrimary,
               }}
             >
-              PNG still
+              PNG
             </button>
             <button
               type="button"
               disabled={busy}
-              onClick={exportPosterSVG}
-              className="liquid-glass-button cursor-pointer rounded-full border px-3 py-2.5 text-xs tracking-[0.04em]"
+              onClick={() => {
+                soundEngine.playUiTick();
+                exportPosterSVG();
+              }}
+              className="liquid-glass-button cursor-pointer rounded-full border px-2.5 py-2.5 text-xs whitespace-nowrap tracking-[0.04em]"
               style={{
                 borderColor: glass.border,
                 backgroundColor: 'transparent',
                 color: glass.textPrimary,
               }}
             >
-              SVG vector
+              SVG
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={exportPosterHTML}
+              className="liquid-glass-button cursor-pointer rounded-full border px-2.5 py-2.5 text-xs whitespace-nowrap tracking-[0.04em]"
+              style={{
+                borderColor: glass.border,
+                backgroundColor: 'transparent',
+                color: glass.textPrimary,
+              }}
+            >
+              HTML
             </button>
           </div>
           {status && (
@@ -1090,9 +1259,9 @@ export function PosterStudio({
       </aside>
 
       {/* Right Stage: 1080x1080 Liquid-Glass Framed Poster */}
-      <div className="order-1 flex min-w-0 items-center justify-center px-4 pt-16 pb-4 md:order-2 md:p-12">
+      <div className="order-1 flex min-w-0 items-center justify-center px-4 pt-16 pb-4 md:order-2 md:p-8 lg:p-12">
         <div
-          className="relative w-full max-w-[min(420px,84vw)] rounded-2xl border p-2 liquid-glass md:max-w-[min(560px,calc(100vh-112px))] md:p-2.5"
+          className="relative w-full max-w-[min(420px,84vw)] rounded-2xl border p-2 liquid-glass md:max-w-[min(560px,calc(100vh-112px),calc(100vw-380px))] md:p-2.5"
           style={{
             borderColor: glass.border,
             backgroundColor: glass.surface,
