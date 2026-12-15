@@ -9,7 +9,9 @@ import {
   constrainStemAngle,
   deflectPrevLetterStems,
   ensureFlowerLegibilityClearance,
+  getGlyphWidthRatio,
   getLetterAnatomy,
+  isBloomOverlappingLetterBody,
   scoreAnchorWithConstraint,
 } from './letterAnatomy';
 
@@ -223,7 +225,7 @@ export const DEFAULT_GARDEN_SETTINGS: GardenSettings = {
   boil: false, // Clean fluid motion by default
   recoil: 18,
   density: 1.0,
-  glow: 0.72,
+  glow: 0.6,
   flowerStyle: 'rose',
   fontId: 'cormorant',
   textStyle: 'solid',
@@ -406,6 +408,8 @@ export function generateStemsForLetter(
 
   const chosen: AnchorPoint[] = [];
   const candidates = weighted.slice(0, Math.min(20, weighted.length));
+  const wRatio = getGlyphWidthRatio(char);
+  let frontLargeFlowerCount = 0;
 
   for (let i = 0; i < stemCount && candidates.length > 0; i++) {
     // Balanced front/back intertwining: ~48% weave in front of letters, ~52% behind
@@ -418,17 +422,17 @@ export function generateStemsForLetter(
     const canGrowBelow = !constraint.blockLower;
     const isEdgeLetter = prevChar === null || prevChar === ' ';
     const roll = rng();
-    const balancedZone = (Math.floor(startId / 100) + i) % 6;
+    const balancedZone = (existingActiveCount + i) % 6;
     let curveStyle: StemCurveStyle;
 
     if (canGrowBelow && ((i === 1 && roll < 0.28) || (balancedZone === 3 && roll < 0.44))) {
       curveStyle = 'under-swag';
+    } else if (balancedZone === 2 || balancedZone === 4) {
+      curveStyle = balancedZone === 2 || roll < 0.55 ? 'bottom-wrap' : 'bowl-weave';
     } else if (balancedZone === 0 || (i === 0 && roll < 0.56)) {
       curveStyle = roll < 0.72 ? 'sweeping-arch' : 'bottom-wrap';
     } else if (balancedZone === 1 || (isEdgeLetter && i === stemCount - 1 && roll < 0.65)) {
       curveStyle = roll < 0.58 ? 'side-flourish' : 'bowl-weave';
-    } else if (balancedZone === 2 || balancedZone === 4) {
-      curveStyle = roll < 0.58 ? 'bottom-wrap' : 'bowl-weave';
     } else {
       curveStyle = roll < 0.68 ? 'sweeping-arch' : 'side-flourish';
     }
@@ -589,33 +593,45 @@ export function generateStemsForLetter(
       ctrl2Y = reachY * 0.82 + perpY * bendMag2 - 0.02 * len;
     }
 
-    // Per-character legibility check (skip on intentional petite word-accent blooms)
-    if (!isWordAccent) {
-      const cleared = ensureFlowerLegibilityClearance(
-        char,
-        anchor.u,
-        anchor.v,
-        reachX,
-        reachY,
-        curveStyle === 'under-swag'
-      );
-      reachX = cleared.reachX;
-      reachY = cleared.reachY;
-    }
+    // Determine bloom size upfront so legibility clearance & spacing account for actual petal radius
+    const sizeWeight = isWordAccent
+      ? 0.42 + rng() * 0.08
+      : curveStyle === 'under-swag'
+        ? 0.86 + rng() * 0.20
+        : isLongVine
+          ? 1.04 + rng() * 0.16
+          : 0.88 + rng() * 0.20;
+    const flowerSize = (0.140 + rng() * 0.072) * lenScale * sizeWeight;
+
+    // Per-character legibility check (keeps even petite word-accent blooms on clean outer edges, never burying 'd'/'a'/'o')
+    const cleared = ensureFlowerLegibilityClearance(
+      char,
+      anchor.u,
+      anchor.v,
+      reachX,
+      reachY,
+      curveStyle === 'under-swag',
+      flowerSize
+    );
+    reachX = cleared.reachX;
+    reachY = cleared.reachY;
 
     // Tight, refined stem length cap so no vine shoots awkwardly off the word while retaining 1-2 sweeping accents
-    const maxAllowedReach = isLongVine ? 0.51 : isMultiLine ? 0.36 : 0.43;
-    const finalDist = Math.hypot(reachX, reachY);
-    if (finalDist > maxAllowedReach) {
-      const ratio = maxAllowedReach / finalDist;
-      reachX *= ratio;
-      reachY *= ratio;
-      ctrl1X *= ratio;
-      ctrl1Y *= ratio;
-      ctrl2X *= ratio;
-      ctrl2Y *= ratio;
-      len = maxAllowedReach;
-    }
+    const maxAllowedReach = isLongVine ? 0.51 : isMultiLine ? 0.36 : 0.44;
+    const capReach = (limit: number) => {
+      const d = Math.hypot(reachX, reachY);
+      if (d > limit) {
+        const ratio = limit / d;
+        reachX *= ratio;
+        reachY *= ratio;
+        ctrl1X *= ratio;
+        ctrl1Y *= ratio;
+        ctrl2X *= ratio;
+        ctrl2Y *= ratio;
+        len = limit;
+      }
+    };
+    capReach(maxAllowedReach);
 
     // Keep Bezier control arms compact so curves cradle letters gracefully instead of ballooning out
     const maxCtrl = maxAllowedReach * 1.15;
@@ -632,37 +648,39 @@ export function generateStemsForLetter(
       ctrl2Y *= s;
     }
 
-    // Inter-flower minimum-spacing repulsion: avoid piling blooms directly on top of each other
-    const minBloomClearance = isMultiLine ? 0.22 : 0.25;
+    // Inter-flower minimum-spacing repulsion in true font-size space (avoids piling roses on top of each other)
+    const minBloomClearance = isMultiLine ? 0.22 : 0.27;
     const tipDistToExisting = (rx: number, ry: number) => {
-      const tu = anchor.u + rx * 1.15;
-      const tv = anchor.v + ry;
+      const tx = anchor.u * wRatio + rx;
+      const ty = anchor.v + ry;
       let nearest = Infinity;
       for (const existing of placedTips) {
-        const d = Math.hypot(tu - existing.u, tv - existing.v);
+        const d = Math.hypot(tx - existing.u, ty - existing.v);
         if (d < nearest) nearest = d;
       }
       return nearest;
     };
 
     let currentClear = tipDistToExisting(reachX, reachY);
-    if (!isWordAccent && currentClear < minBloomClearance && placedTips.length > 0) {
-      // Search smoothly around the letter for a cleaner open pocket
+    if (currentClear < minBloomClearance && placedTips.length > 0) {
+      // Search smoothly around the letter for a cleaner open pocket that ALSO respects letter legibility
       const baseDist = Math.hypot(reachX, reachY) || 0.32;
       const origAngle = Math.atan2(reachY, reachX);
       let bestAngle = origAngle;
-      let bestClear = currentClear;
+      let bestScore = currentClear - (isBloomOverlappingLetterBody(char, anchor.u, anchor.v, reachX, reachY, flowerSize) ? 0.24 : 0);
       for (const delta of [0.55, -0.55, 1.1, -1.1, 1.75, -1.75, Math.PI]) {
         const candAngle = origAngle + delta;
         const candX = Math.cos(candAngle) * baseDist;
         const candY = Math.sin(candAngle) * baseDist * (Math.sin(candAngle) > 0 ? downReachScale : 1);
         const clear = tipDistToExisting(candX, candY);
-        if (clear > bestClear) {
-          bestClear = clear;
+        const bodyPenalty = isBloomOverlappingLetterBody(char, anchor.u, anchor.v, candX, candY, flowerSize) ? 0.24 : 0;
+        const score = clear - bodyPenalty;
+        if (score > bestScore) {
+          bestScore = score;
           bestAngle = candAngle;
         }
       }
-      if (bestClear > currentClear + 0.06) {
+      if (bestAngle !== origAngle) {
         const rot = bestAngle - origAngle;
         const cosR = Math.cos(rot);
         const sinR = Math.sin(rot);
@@ -679,8 +697,25 @@ export function generateStemsForLetter(
         ctrl1Y = rC1.y;
         ctrl2X = rC2.x;
         ctrl2Y = rC2.y;
-        currentClear = bestClear;
+        currentClear = tipDistToExisting(reachX, reachY);
       }
+    }
+
+    // Post-repulsion legibility guard: ensure spacing rotation never rotated a flower back over the letter body
+    if (isBloomOverlappingLetterBody(char, anchor.u, anchor.v, reachX, reachY, flowerSize)) {
+      const reCleared = ensureFlowerLegibilityClearance(
+        char,
+        anchor.u,
+        anchor.v,
+        reachX,
+        reachY,
+        curveStyle === 'under-swag',
+        flowerSize
+      );
+      reachX = reCleared.reachX;
+      reachY = reCleared.reachY;
+      capReach(Math.min(0.54, maxAllowedReach + 0.06));
+      currentClear = tipDistToExisting(reachX, reachY);
     }
 
     const leafCount = len > 0.44 ? 3 : len > 0.28 ? 2 : 1;
@@ -732,31 +767,42 @@ export function generateStemsForLetter(
       });
     }
 
-    // Most stems bloom lushly while extreme overlaps remain pure curling botanical vines
-    const stillCrowded = !isWordAccent && placedTips.length > 0 && currentClear < minBloomClearance * 0.74;
+    // Rich mix of blooming stems and graceful pure-leafy vine shoots (ending in twin/forked terminal leaves)
+    const stillCrowded = placedTips.length > 0 && currentClear < minBloomClearance * 0.76;
+    const leafyRoll = (((seed * 37 + (startId + i) * 73 + i * 29) >>> 0) % 100) / 100;
     const hasFlower = stillCrowded
-      ? rng() < 0.35
+      ? leafyRoll < 0.22
       : isWordAccent
         ? true
-        : curveStyle === 'side-flourish'
-          ? rng() < 0.78
-          : i === 0
-            ? true
-            : rng() < 0.88;
+        : i === 0
+          ? true
+          : curveStyle === 'side-flourish' || curveStyle === 'under-swag'
+            ? leafyRoll < 0.62
+            : leafyRoll < 0.74;
 
     if (hasFlower) {
-      placedTips.push({ u: anchor.u + reachX * 1.15, v: anchor.v + reachY });
+      placedTips.push({ u: anchor.u * wRatio + reachX, v: anchor.v + reachY });
     }
 
-    // Lush generous botanical bloom scale matching classic Type Garden proportions
-    const sizeWeight = isWordAccent
-      ? 0.56 + rng() * 0.14
-      : curveStyle === 'under-swag'
-        ? 0.86 + rng() * 0.20
-        : isLongVine
-          ? 1.05 + rng() * 0.18
-          : 0.90 + rng() * 0.22;
-    const flowerSize = (0.142 + rng() * 0.078) * lenScale * sizeWeight;
+    // Front-layer legibility guard: never stack 2 large front flowers on the same letter
+    // or place a front flower directly over a letter's bowl/ascender stroke
+    const overlapsBody =
+      hasFlower &&
+      isBloomOverlappingLetterBody(char, anchor.u, anchor.v, reachX, reachY, flowerSize);
+    const isLargeBloom = hasFlower && flowerSize > 0.11;
+    let resolvedLayer: 'back' | 'front';
+    if (overlapsBody) {
+      resolvedLayer = 'back';
+    } else if (isLargeBloom && frontLargeFlowerCount >= 1) {
+      resolvedLayer = 'back';
+    } else if (isWordAccent || isFront) {
+      resolvedLayer = 'front';
+      if (isLargeBloom) {
+        frontLargeFlowerCount++;
+      }
+    } else {
+      resolvedLayer = 'back';
+    }
 
     stems.push({
       id: startId + i,
@@ -785,7 +831,7 @@ export function generateStemsForLetter(
       cut: false,
       cutAt: 0,
       scatterPhase: rng(),
-      layer: isWordAccent ? 'front' : isFront ? 'front' : 'back',
+      layer: resolvedLayer,
       crossesGlyph,
       curveStyle,
       hasArtBreak: false, // Always continuous unbroken veins
@@ -827,21 +873,23 @@ export function addLetterToGarden(
   }
   const prevChar = prevActiveIdx >= 0 ? state.letters[prevActiveIdx].char : null;
 
-  // Gather flower tip coordinates from up to 2 immediately preceding active letters in the same word
-  // so adjacent blooms never pile directly on top of each other (e.g. 'b'+'l'+'o'+'o')
+  // Gather flower tip coordinates (in font-size space relative to currChar's left edge)
+  // from up to 2 immediately preceding active letters so adjacent blooms never pile together
   const neighborFlowerTips: Array<{ u: number; v: number }> = [];
   if (!isSpace) {
     let stepsBack = 0;
+    let accumWidth = 0;
     for (let i = state.letters.length - 1; i >= 0 && stepsBack < 2; i--) {
       const prevL = state.letters[i];
       if (prevL.status !== 'active') continue;
       if (prevL.char === ' ') break;
       stepsBack++;
-      const xOffset = stepsBack * 0.56;
+      const prevWRatio = getGlyphWidthRatio(prevL.char);
+      accumWidth += prevWRatio;
       for (const st of prevL.stems) {
         if (!st.hasFlower) continue;
         neighborFlowerTips.push({
-          u: st.anchor.u + st.reachX * 1.15 - xOffset,
+          u: st.anchor.u * prevWRatio + st.reachX - accumWidth,
           v: st.anchor.v + st.reachY,
         });
       }
@@ -1179,20 +1227,27 @@ export const WITHER_DURATION_MS = 820;
 export const CLEAR_DURATION_MS = 820;
 
 export function pruneFinishedLetters(state: GardenState, now: number): GardenState {
-  let changed = false;
-  const kept = state.letters.filter((l) => {
-    if (l.status === 'withering' && now - l.witherAt >= WITHER_DURATION_MS) {
-      changed = true;
-      return false;
+  const letters = state.letters;
+  let hasExpired = false;
+  for (let i = 0; i < letters.length; i++) {
+    const l = letters[i];
+    if (
+      (l.status === 'withering' && now - l.witherAt >= WITHER_DURATION_MS) ||
+      (l.status === 'clearing' && now - l.clearAt >= CLEAR_DURATION_MS)
+    ) {
+      hasExpired = true;
+      break;
     }
-    if (l.status === 'clearing' && now - l.clearAt >= CLEAR_DURATION_MS) {
-      changed = true;
-      return false;
-    }
-    return true;
-  });
+  }
+  if (!hasExpired) return state;
 
-  if (!changed) return state;
+  const kept: GardenLetter[] = [];
+  for (let i = 0; i < letters.length; i++) {
+    const l = letters[i];
+    if (l.status === 'withering' && now - l.witherAt >= WITHER_DURATION_MS) continue;
+    if (l.status === 'clearing' && now - l.clearAt >= CLEAR_DURATION_MS) continue;
+    kept.push(l);
+  }
   return { ...state, letters: kept };
 }
 
@@ -1202,14 +1257,31 @@ export function getGardenMetrics(state: GardenState): {
   gardenCount: number;
   wordCount: number;
 } {
-  const active = state.letters.filter((l) => l.status === 'active');
-  const text = active.map((l) => l.char).join('');
-  const trimmed = text.trim();
-  const wordCount = trimmed.length === 0 ? 0 : trimmed.split(/\s+/).length;
-  const gardenIds = new Set(active.filter((l) => l.char !== ' ').map((l) => l.gardenId));
+  let text = '';
+  let activeLetterCount = 0;
+  let wordCount = 0;
+  let inWord = false;
+  const gardenIds = new Set<number>();
+
+  for (let i = 0; i < state.letters.length; i++) {
+    const l = state.letters[i];
+    if (l.status !== 'active') continue;
+    text += l.char;
+    if (l.char === ' ' || l.char === '\t' || l.char === '\n') {
+      inWord = false;
+    } else {
+      activeLetterCount++;
+      gardenIds.add(l.gardenId);
+      if (!inWord) {
+        wordCount++;
+        inWord = true;
+      }
+    }
+  }
+
   return {
     text,
-    activeLetterCount: active.filter((l) => l.char !== ' ').length,
+    activeLetterCount,
     gardenCount: gardenIds.size,
     wordCount,
   };

@@ -105,7 +105,7 @@ function quantizeFrame(
   return out;
 }
 
-/** Standard GIF LZW encoder for 7-bit color indices (minCodeSize = 7) */
+/** Standard GIF LZW encoder for 7-bit color indices (minCodeSize = 7) using typed byte buffers */
 function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
   const clearCode = 1 << minCodeSize;
   const eoiCode = clearCode + 1;
@@ -115,16 +115,30 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
   const tableVals = new Int16Array(8192);
   tableKeys.fill(-1);
 
-  const bytes: number[] = [];
+  let outCap = Math.max(512, (indices.length >> 1) + 256);
+  let outBuf = new Uint8Array(outCap);
+  let outLen = 0;
+
+  const ensureCap = (extra: number) => {
+    if (outLen + extra <= outCap) return;
+    while (outLen + extra > outCap) outCap <<= 1;
+    const next = new Uint8Array(outCap);
+    next.set(outBuf.subarray(0, outLen), 0);
+    outBuf = next;
+  };
+
   let bitBuf = 0;
   let bitCount = 0;
-  let subBlock: number[] = [];
+  const subBlock = new Uint8Array(255);
+  let subLen = 0;
 
   const flushSubBlock = () => {
-    if (subBlock.length > 0) {
-      bytes.push(subBlock.length);
-      for (let i = 0; i < subBlock.length; i++) bytes.push(subBlock[i]);
-      subBlock = [];
+    if (subLen > 0) {
+      ensureCap(subLen + 1);
+      outBuf[outLen++] = subLen;
+      outBuf.set(subBlock.subarray(0, subLen), outLen);
+      outLen += subLen;
+      subLen = 0;
     }
   };
 
@@ -132,8 +146,8 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
     bitBuf |= code << bitCount;
     bitCount += codeSize;
     while (bitCount >= 8) {
-      subBlock.push(bitBuf & 0xff);
-      if (subBlock.length === 255) flushSubBlock();
+      subBlock[subLen++] = bitBuf & 0xff;
+      if (subLen === 255) flushSubBlock();
       bitBuf >>>= 8;
       bitCount -= 8;
     }
@@ -145,10 +159,11 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
   emitCode(clearCode, codeSize);
   if (indices.length === 0) {
     emitCode(eoiCode, codeSize);
-    if (bitCount > 0) subBlock.push(bitBuf & 0xff);
+    if (bitCount > 0) subBlock[subLen++] = bitBuf & 0xff;
     flushSubBlock();
-    bytes.push(0);
-    return new Uint8Array(bytes);
+    ensureCap(1);
+    outBuf[outLen++] = 0;
+    return outBuf.subarray(0, outLen);
   }
 
   let prefix = indices[0];
@@ -190,12 +205,13 @@ function lzwEncode(indices: Uint8Array, minCodeSize: number): Uint8Array {
   emitCode(eoiCode, codeSize);
 
   if (bitCount > 0) {
-    subBlock.push(bitBuf & 0xff);
+    subBlock[subLen++] = bitBuf & 0xff;
   }
   flushSubBlock();
-  bytes.push(0);
+  ensureCap(1);
+  outBuf[outLen++] = 0;
 
-  return new Uint8Array(bytes);
+  return outBuf.subarray(0, outLen);
 }
 
 /**

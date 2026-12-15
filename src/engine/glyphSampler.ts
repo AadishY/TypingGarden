@@ -41,8 +41,8 @@ export class GlyphContourCache {
 
     if (!this.offscreen) {
       this.offscreen = document.createElement('canvas');
-      this.offscreen.width = 240;
-      this.offscreen.height = 240;
+      this.offscreen.width = 160;
+      this.offscreen.height = 160;
       this.ctx = this.offscreen.getContext('2d', { willReadFrequently: true });
     }
 
@@ -52,15 +52,15 @@ export class GlyphContourCache {
       return fallbackAnchorsForChar(char);
     }
 
-    const size = 150;
-    const baseline = 175;
+    const size = 100;
+    const baseline = 118;
     ctx.clearRect(0, 0, cv.width, cv.height);
     ctx.font = getCanvasFont(size, fontId, italic);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#ffffff';
     const metrics = ctx.measureText(char);
-    const glyphW = Math.max(24, metrics.width);
-    const padX = Math.max(18, (cv.width - glyphW) * 0.5);
+    const glyphW = Math.max(16, metrics.width);
+    const padX = Math.max(12, (cv.width - glyphW) * 0.5);
     ctx.fillText(char, padX, baseline);
 
     const img = ctx.getImageData(0, 0, cv.width, cv.height).data;
@@ -72,7 +72,7 @@ export class GlyphContourCache {
     };
 
     const edgePoints: AnchorPoint[] = [];
-    const step = 3;
+    const step = 2;
     for (let y = step; y < h - step; y += step) {
       for (let x = step; x < w - step; x += step) {
         if (alphaAt(x, y) < 128) continue;
@@ -165,10 +165,20 @@ export function computeGardenLayout(
 
     const measurePlanned = (fs: number, subset = segments) => {
       ctx.font = getCanvasFont(fs, fontId, italic);
+      const charW = new Map<string, number>();
       const segWidths = subset.map((seg) => {
         let sum = 0;
         for (const ch of seg.text) {
-          sum += ch === ' ' ? fs * 0.30 : Math.max(fs * 0.18, ctx.measureText(ch).width);
+          if (ch === ' ') {
+            sum += fs * 0.30;
+          } else {
+            let cw = charW.get(ch);
+            if (cw === undefined) {
+              cw = Math.max(fs * 0.18, ctx.measureText(ch).width);
+              charW.set(ch, cw);
+            }
+            sum += cw;
+          }
         }
         return sum;
       });
@@ -319,12 +329,19 @@ export function computeGardenLayout(
 
   const measureAt = (fontSize: number) => {
     ctx.font = getCanvasFont(fontSize, fontId, italic);
+    const charW = new Map<string, number>();
     const letterWidths = new Map<number, number>();
     for (const l of activeLetters) {
-      const w = l.char === ' '
-        ? fontSize * 0.31
-        : Math.max(fontSize * 0.18, ctx.measureText(l.char).width);
-      letterWidths.set(l.id, w);
+      if (l.char === ' ') {
+        letterWidths.set(l.id, fontSize * 0.31);
+      } else {
+        let cw = charW.get(l.char);
+        if (cw === undefined) {
+          cw = Math.max(fontSize * 0.18, ctx.measureText(l.char).width);
+          charW.set(l.char, cw);
+        }
+        letterWidths.set(l.id, cw);
+      }
     }
 
     const lines: GardenLetter[][] = [[]];

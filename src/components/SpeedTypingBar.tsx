@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { motion } from 'motion/react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import type { GardenPalette, GlassThemeTokens } from '../engine/palettes';
@@ -17,7 +17,7 @@ interface SpeedTypingBarProps {
   onTapFocus: () => void;
 }
 
-export function SpeedTypingBar({
+export const SpeedTypingBar = memo(function SpeedTypingBar({
   session,
   palette,
   glass,
@@ -244,4 +244,4 @@ export function SpeedTypingBar({
       </div>
     </motion.div>
   );
-}
+});

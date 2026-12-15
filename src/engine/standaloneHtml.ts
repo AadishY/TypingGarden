@@ -40,7 +40,7 @@ export function buildStandaloneHtml(
   const fontOpt = getFontOption(fontId);
   const textStyle: TextRenderStyle = opts.textStyle ?? 'solid';
   const italic = Boolean(opts.italic);
-  const glow = Math.max(0, Math.min(1.4, opts.glow ?? 0.9));
+  const glow = Math.max(0, Math.min(1.4, opts.glow ?? 0.6));
   const density = Math.max(0.5, Math.min(1.5, opts.density ?? 1.0));
   const vinesEnabled = opts.vinesEnabled ?? true;
   const vineLength = Math.max(0.35, Math.min(2.2, opts.vineLength ?? 1.05));
@@ -322,6 +322,7 @@ export function buildStandaloneHtml(
             c2y = ry * 0.90;
           }
           const variant = CFG.flowerStyle === 'wildflower' ? WILD[sid % WILD.length] : CFG.flowerStyle;
+          const hasFlower = i === 0 ? true : r() < 0.72;
           stems.push({
             id: sid++,
             a,
@@ -331,6 +332,7 @@ export function buildStandaloneHtml(
             c2x: c2x * vineScale, c2y: c2y * vineScale,
             delay: idx * 62 + i * 95,
             dur: 740 + r() * 300,
+            hasFlower,
             flowerSize: 0.145 + r() * 0.075,
             rot: r() * Math.PI * 2,
             phase: r() * Math.PI * 2,
@@ -647,7 +649,7 @@ export function buildStandaloneHtml(
         (s.layer === 'front' ? frontS : backS).push(item);
 
         const rawBloom = clamp((grow - 0.52) / 0.48, 0, 1);
-        if (rawBloom > 0.02) {
+        if (s.hasFlower && rawBloom > 0.02) {
           const tip = bez(p0, p1, p2, p3, grow);
           const tan = bezTan(p0, p1, p2, p3, grow);
           const bScale = easeFluidBloom(rawBloom);
@@ -661,14 +663,46 @@ export function buildStandaloneHtml(
       });
     });
 
+    const paintEmbedLeaf = (x, y, ang, len, variant) => {
+      const wf = variant === 'tulip' ? 0.24 : 0.38;
+      const lf = variant === 'tulip' ? len * 1.28 : len;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(lf * 0.5, -lf * wf, lf, 0);
+      ctx.quadraticCurveTo(lf * 0.5, lf * wf, 0, 0);
+      ctx.fillStyle = PAL.stem; ctx.fill();
+      if (CFG.vinesEnabled) {
+        ctx.beginPath(); ctx.moveTo(lf * 0.08, 0); ctx.lineTo(lf * 0.86, 0);
+        ctx.strokeStyle = rgba(PAL.vein, 0.78); ctx.lineWidth = Math.max(0.8, lf * 0.052); ctx.lineCap = 'round'; ctx.stroke();
+      }
+      ctx.restore();
+    };
+
     const paintStem = ({ s, p0, p1, p2, p3, grow }) => {
       const steps = 22;
+      const stemW = Math.max(2.0, fontSize * 0.017);
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const pt = bez(p0, p1, p2, p3, grow * (i / steps));
         if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
       }
-      ctx.strokeStyle = PAL.stem; ctx.lineWidth = Math.max(2.0, fontSize * 0.017); ctx.lineCap = 'round'; ctx.stroke();
+      ctx.strokeStyle = PAL.stem; ctx.lineWidth = stemW; ctx.lineCap = 'round'; ctx.stroke();
+
+      // Curved rose thorns on rose / doodle stems
+      if (s.variant === 'rose' || s.variant === 'doodle') {
+        [0.28, 0.56].forEach((tt, ti) => {
+          if (grow < tt + 0.05) return;
+          const pt = bez(p0, p1, p2, p3, tt), tan = bezTan(p0, p1, p2, p3, tt);
+          const tl = Math.hypot(tan.x, tan.y) || 1, tx = tan.x / tl, ty = tan.y / tl;
+          const nx = -ty, ny = tx, side = ti % 2 === 0 ? 1 : -1, th = stemW * 1.6;
+          ctx.beginPath();
+          ctx.moveTo(pt.x - tx * th * 0.55, pt.y - ty * th * 0.55);
+          ctx.quadraticCurveTo(pt.x + nx * th * 0.8 * side, pt.y + ny * th * 0.8 * side, pt.x + nx * th * 1.48 * side - tx * th * 0.58, pt.y + ny * th * 1.48 * side - ty * th * 0.58);
+          ctx.quadraticCurveTo(pt.x + nx * th * 0.36 * side, pt.y + ny * th * 0.36 * side, pt.x + tx * th * 0.6, pt.y + ty * th * 0.6);
+          ctx.closePath(); ctx.fillStyle = PAL.stem; ctx.fill();
+        });
+      }
+
       if (CFG.vinesEnabled && s.hasTendril && grow > 0.56) {
         const tp = bez(p0, p1, p2, p3, 0.52), tt = bezTan(p0, p1, p2, p3, 0.52);
         const prog = clamp((grow - 0.52) / 0.34, 0, 1);
@@ -690,17 +724,15 @@ export function buildStandaloneHtml(
         if (grow < lf.t + 0.05) return;
         const pt = bez(p0, p1, p2, p3, lf.t), tan = bezTan(p0, p1, p2, p3, lf.t);
         const len = lf.sz * fontSize * easeFluidBloom(clamp((grow - lf.t) / 0.28, 0, 1));
-        ctx.save(); ctx.translate(pt.x, pt.y); ctx.rotate(Math.atan2(tan.y, tan.x) + lf.side * 0.65);
-        ctx.beginPath(); ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(len * 0.5, -len * 0.36, len, 0);
-        ctx.quadraticCurveTo(len * 0.5, len * 0.36, 0, 0);
-        ctx.fillStyle = PAL.stem; ctx.fill();
-        if (CFG.vinesEnabled) {
-          ctx.beginPath(); ctx.moveTo(len * 0.08, 0); ctx.lineTo(len * 0.86, 0);
-          ctx.strokeStyle = rgba(PAL.vein, 0.72); ctx.lineWidth = Math.max(0.7, len * 0.045); ctx.stroke();
-        }
-        ctx.restore();
+        paintEmbedLeaf(pt.x, pt.y, Math.atan2(tan.y, tan.x) + lf.side * 0.65, len, s.variant);
       });
+      if (!s.hasFlower && grow > 0.42) {
+        const tip = bez(p0, p1, p2, p3, grow), tan = bezTan(p0, p1, p2, p3, grow);
+        const ang = Math.atan2(tan.y, tan.x);
+        const tLen = fontSize * 0.15 * easeFluidBloom(clamp((grow - 0.42) / 0.48, 0, 1));
+        paintEmbedLeaf(tip.x, tip.y, ang - 0.46, tLen, s.variant);
+        paintEmbedLeaf(tip.x, tip.y, ang + 0.50, tLen * 0.88, s.variant);
+      }
     };
     const paintFl = (fl) => {
       ctx.save(); ctx.translate(fl.tip.x, fl.tip.y); ctx.rotate(fl.ang);

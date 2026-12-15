@@ -20,7 +20,6 @@ import {
   clearGarden,
   createInitialGardenState,
   createStampedFlower,
-  createTextWitherParticles,
   cutStemsForNewGarden,
   evalCubicBezier,
   findBestPerch,
@@ -69,6 +68,8 @@ export interface TypeGardenCanvasHandle {
   enterClear: () => void;
   witherForNewSentence: () => void;
   resetImmediate: () => void;
+  saveTypeSession: () => void;
+  restoreTypeSession: () => void;
   celebrateCompletion: () => void;
   exportPNG: () => void;
   exportSVG: () => void;
@@ -154,6 +155,12 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const lastMoteSpawnRef = useRef(0);
     const wakeLoopRef = useRef<(() => void) | null>(null);
     const lastCanvasDimRef = useRef({ w: 0, h: 0, dpr: 0 });
+    const keyboardInsetRef = useRef(0);
+    const savedTypeSessionRef = useRef<{
+      state: GardenState;
+      stampedFlowers: StampedFlower[];
+      fontSize: number;
+    } | null>(null);
 
     const [metrics, setMetrics] = useState({
       activeLetterCount: 0,
@@ -173,7 +180,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         stampedCount: activeStamps,
         isDemo: stateRef.current.isDemo,
       });
-      if (onTextChangeRef.current && m.text.trim().length > 0) {
+      if (modeRef.current === 'type' && onTextChangeRef.current && m.text.trim().length > 0) {
         onTextChangeRef.current(m.text.trim());
       }
     };
@@ -181,16 +188,17 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const getSafeInsets = (w: number): SafeInsets => {
       const isNarrow = w < 640;
       const isSpeed = modeRef.current === 'speed';
+      const kb = isNarrow ? keyboardInsetRef.current : 0;
       if (isSpeed) {
         return {
-          top: isNarrow ? 198 : 168,
-          bottom: isNarrow ? 166 : 112,
+          top: isNarrow ? 192 : 168,
+          bottom: (isNarrow ? 156 : 112) + kb,
           horizontal: isNarrow ? 24 : Math.max(56, w * 0.10),
         };
       }
       return {
-        top: isNarrow ? 76 : 88,
-        bottom: isNarrow ? 168 : 108,
+        top: isNarrow ? 72 : 88,
+        bottom: (isNarrow ? 160 : 108) + kb,
         horizontal: isNarrow ? 24 : Math.max(56, w * 0.10),
       };
     };
@@ -261,20 +269,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         }
       }
 
-      // Emit delicate settling dust/shards gently from the withering letterform (no abrupt burst)
-      const ash = createTextWitherParticles(
-        letter,
-        fs,
-        displayPaletteRef.current.text,
-        displayPaletteRef.current.line,
-        settingsRef.current.textStyle,
-        countPerStem >= 3 ? 8 : 5
-      );
-      witherAshRef.current.push(...ash);
-      const ashCap = sizeRef.current.w < 640 ? 96 : 200;
-      if (witherAshRef.current.length > ashCap) {
-        witherAshRef.current = witherAshRef.current.slice(-ashCap);
-      }
+      // Shed petals smoothly from withering flowers/stems (text itself disappears cleanly without ash scatter)
     };
 
     const spawnButterfly = (cx: number, cy: number) => {
@@ -495,7 +490,56 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       witherAshRef.current = [];
       sparksRef.current = [];
       celebrateAtRef.current = 0;
-      runLayout();
+      runLayout(true);
+      syncMetrics();
+    };
+
+    const handleSaveTypeSession = () => {
+      const activeLetters = stateRef.current.letters
+        .filter((l) => l.status === 'active')
+        .map((l) => ({
+          ...l,
+          recoilX: 0,
+          recoilY: 0,
+          recoilVx: 0,
+          recoilVy: 0,
+          stems: l.stems.map((s) => ({ ...s, swayOffset: 0, swayVel: 0 })),
+        }));
+      savedTypeSessionRef.current = {
+        state: {
+          ...stateRef.current,
+          letters: activeLetters,
+        },
+        stampedFlowers: stampedFlowersRef.current
+          .filter((sf) => sf.status === 'active')
+          .map((sf) => ({ ...sf })),
+        fontSize: fontSizeRef.current,
+      };
+    };
+
+    const handleRestoreTypeSession = () => {
+      const saved = savedTypeSessionRef.current;
+      butterfliesRef.current = [];
+      petalsRef.current = [];
+      witherAshRef.current = [];
+      sparksRef.current = [];
+      celebrateAtRef.current = 0;
+      if (saved) {
+        stateRef.current = {
+          ...saved.state,
+          letters: saved.state.letters.map((l) => ({
+            ...l,
+            stems: l.stems.map((s) => ({ ...s })),
+          })),
+        };
+        stampedFlowersRef.current = saved.stampedFlowers.map((sf) => ({ ...sf }));
+        fontSizeRef.current = saved.fontSize;
+        targetFontSizeRef.current = saved.fontSize;
+      } else {
+        stateRef.current = createInitialGardenState();
+        stampedFlowersRef.current = [];
+      }
+      runLayout(true);
       syncMetrics();
     };
 
@@ -545,6 +589,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       enterClear: handleEnterClear,
       witherForNewSentence: handleWitherForNewSentence,
       resetImmediate: handleResetImmediate,
+      saveTypeSession: handleSaveTypeSession,
+      restoreTypeSession: handleRestoreTypeSession,
       celebrateCompletion: () => {
         const now = performance.now();
         celebrateAtRef.current = now;
@@ -710,24 +756,47 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       if (!ctx) return;
 
       const handleResize = () => {
-        const vv = window.visualViewport;
-        const w = Math.max(1, vv ? Math.round(vv.width) : window.innerWidth);
-        const h = Math.max(1, vv ? Math.round(vv.height) : window.innerHeight);
+        // Match canvas backing buffer strictly to its rendered CSS box so mobile keyboards NEVER stretch text
+        const rect = cv.getBoundingClientRect();
+        const w = Math.max(1, Math.round(rect.width || window.innerWidth));
+        const h = Math.max(1, Math.round(rect.height || window.innerHeight));
         const rawDpr = window.devicePixelRatio || 1;
         const dpr = w < 640 ? Math.min(1.5, rawDpr) : Math.min(2, rawDpr);
+
+        // Compute mobile soft-keyboard inset from visualViewport so bottom controls & text lift smoothly above it
+        const vv = window.visualViewport;
+        let kbInset = 0;
+        if (vv && w < 640) {
+          const rawDelta = Math.round(h - (vv.height + vv.offsetTop));
+          // Ignore tiny browser toolbar fluctuations (< 90px); lift cleanly when soft keyboard is open
+          kbInset = rawDelta > 90 ? Math.min(rawDelta, Math.round(h * 0.56)) : 0;
+        }
+        const kbChanged = kbInset !== keyboardInsetRef.current;
+        if (kbChanged) {
+          keyboardInsetRef.current = kbInset;
+          document.documentElement.style.setProperty('--tg-kb-inset', `${kbInset}px`);
+        }
+
         const prev = lastCanvasDimRef.current;
-        if (prev.w === w && prev.h === h && prev.dpr === dpr) return;
-        lastCanvasDimRef.current = { w, h, dpr };
-        sizeRef.current = { w, h };
-        cv.width = Math.round(w * dpr);
-        cv.height = Math.round(h * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        runLayout(true);
+        const dimChanged = prev.w !== w || prev.h !== h || prev.dpr !== dpr;
+        if (dimChanged) {
+          lastCanvasDimRef.current = { w, h, dpr };
+          sizeRef.current = { w, h };
+          cv.width = Math.round(w * dpr);
+          cv.height = Math.round(h * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        if (dimChanged || kbChanged) {
+          // Smoothly glide layout above keyboard instead of abruptly snapping/stretching
+          runLayout(dimChanged && !kbChanged);
+        }
       };
 
       handleResize();
       window.addEventListener('resize', handleResize, { passive: true });
       window.visualViewport?.addEventListener('resize', handleResize, { passive: true });
+      window.visualViewport?.addEventListener('scroll', handleResize, { passive: true });
 
       // Wait briefly for the display font before blooming the opening specimen so there is zero font-swap jump
       const demoTimers: number[] = [];
@@ -1177,6 +1246,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         demoTimers.forEach((t) => clearTimeout(t));
         window.removeEventListener('resize', handleResize);
         window.visualViewport?.removeEventListener('resize', handleResize);
+        window.visualViewport?.removeEventListener('scroll', handleResize);
+        document.documentElement.style.setProperty('--tg-kb-inset', '0px');
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
@@ -1298,6 +1369,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           ref={inputRef}
           type="text"
           inputMode="text"
+          enterKeyHint="done"
           defaultValue={SENTINEL}
           onChange={handleMobileInput}
           onCompositionStart={() => {

@@ -40,6 +40,7 @@ import {
   computeNeighborConstraint,
   deflectPrevLetterStems,
   getLetterAnatomy,
+  isBloomOverlappingLetterBody,
 } from './letterAnatomy';
 import { computeGardenLayout } from './glyphSampler';
 import { encodeAnimatedGif } from './gifEncoder';
@@ -60,6 +61,7 @@ import { buildGardenSVG } from './canvasRenderer';
 
 test('default garden settings disable boil, add sakura, remove line-tulip/lily/bell/sun/orchid, and expose 14 fonts, 8 letter styles (Depth 2nd), 33 themes & 12 flower collections', () => {
   assert.equal(DEFAULT_GARDEN_SETTINGS.boil, false);
+  assert.equal(DEFAULT_GARDEN_SETTINGS.glow, 0.6);
   assert.equal(DEFAULT_GARDEN_SETTINGS.vinesEnabled, true);
   assert.equal(DEFAULT_GARDEN_SETTINGS.vineLength, 1.0);
   assert.equal(DEFAULT_GARDEN_SETTINGS.fontId, 'cormorant');
@@ -697,4 +699,90 @@ test('palette interpolation morphs all 6 color channels smoothly and wither part
     particles.every((p) => p.vy >= 0 && p.vy <= 0.6),
     'wither particles should drift softly downward without upward popup burst'
   );
+});
+
+test('large front-layer flowers never bury letter bodies like d and stay capped to at most 1 per letter', () => {
+  for (const word of ['Aadish', 'garden', 'bloom', 'midnight']) {
+    let state = createInitialGardenState();
+    for (const ch of word) {
+      state = addLetterToGarden(
+        state,
+        ch,
+        fallbackAnchorsForChar(ch),
+        1000,
+        DEFAULT_GARDEN_SETTINGS
+      ).state;
+    }
+
+    for (const letter of state.letters) {
+      if (letter.char === ' ') continue;
+      const largeFrontBlooms = letter.stems.filter(
+        (s) => s.hasFlower && s.layer === 'front' && s.flowerSize > 0.11
+      );
+      assert.ok(
+        largeFrontBlooms.length <= 1,
+        `letter '${letter.char}' in "${word}" should have at most 1 large front bloom, got ${largeFrontBlooms.length}`
+      );
+      for (const s of largeFrontBlooms) {
+        const overlaps = isBloomOverlappingLetterBody(
+          letter.char,
+          s.anchor.u,
+          s.anchor.v,
+          s.reachX,
+          s.reachY,
+          s.flowerSize
+        );
+        assert.equal(
+          overlaps,
+          false,
+          `large front bloom on '${letter.char}' in "${word}" must not bury the letter body`
+        );
+      }
+    }
+  }
+});
+
+test('words mix blooming stems with leafy vine shoots, and SVG/HTML exports include rose thorns, terminal leaves, and 60% default glow', () => {
+  let state = createInitialGardenState();
+  for (const ch of 'roses in twilight') {
+    state = ch === ' '
+      ? cutStemsForNewGarden(state, 1000).state
+      : addLetterToGarden(
+          state,
+          ch,
+          fallbackAnchorsForChar(ch),
+          1000,
+          { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'rose' }
+        ).state;
+  }
+  const allStems = state.letters.flatMap((l) => l.stems);
+  const bloomingStems = allStems.filter((s) => s.hasFlower);
+  const leafyShoots = allStems.filter((s) => !s.hasFlower);
+  assert.ok(bloomingStems.length >= 10, `expected abundant blooming stems, got ${bloomingStems.length}`);
+  assert.ok(leafyShoots.length >= 2, `expected pure leafy vine shoots alongside flowers, got ${leafyShoots.length}`);
+
+  state.letters.forEach((l, idx) => {
+    l.x = 100 + idx * 60;
+    l.y = 420;
+    l.targetX = l.x;
+    l.targetY = l.y;
+    l.layoutInitialized = true;
+    l.createdAt = 0;
+  });
+
+  const svgRose = buildGardenSVG(
+    1200,
+    700,
+    120,
+    state.letters,
+    PALETTES[0],
+    { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'rose' },
+    5000
+  );
+  assert.ok(svgRose.includes('data-thorn="rose"'), 'rose SVG export should render rose thorns');
+  assert.ok(svgRose.includes('data-terminal-leaf="true"'), 'leafy vine shoots should export terminal forked leaves in SVG');
+
+  const htmlDefault = buildStandaloneHtml({ text: 'bloom' });
+  assert.ok(htmlDefault.includes('"glow":0.6'), 'standalone HTML embed should default glow to 60%');
+  assert.ok(htmlDefault.includes('paintEmbedLeaf'), 'standalone HTML embed should render forked terminal leaves');
 });

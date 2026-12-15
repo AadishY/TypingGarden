@@ -439,12 +439,19 @@ export function computeStemGeometry(
   };
 }
 
+const RENDER_CACHE_VERSION = 'v3';
 const glowSpriteCache = new Map<string, HTMLCanvasElement>();
 
 function getGlowSprite(hexColor: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
-  const hit = glowSpriteCache.get(hexColor);
-  if (hit) return hit;
+  const key = `${RENDER_CACHE_VERSION}|${hexColor}`;
+  const hit = glowSpriteCache.get(key);
+  if (hit) {
+    // Refresh LRU order on cache hit
+    glowSpriteCache.delete(key);
+    glowSpriteCache.set(key, hit);
+    return hit;
+  }
 
   const size = 128;
   const half = size / 2;
@@ -463,8 +470,11 @@ function getGlowSprite(hexColor: string): HTMLCanvasElement | null {
 
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  if (glowSpriteCache.size > 96) glowSpriteCache.clear();
-  glowSpriteCache.set(hexColor, cv);
+  if (glowSpriteCache.size >= 96) {
+    const oldest = glowSpriteCache.keys().next().value;
+    if (oldest !== undefined) glowSpriteCache.delete(oldest);
+  }
+  glowSpriteCache.set(key, cv);
   return cv;
 }
 
@@ -491,7 +501,7 @@ const stemLeftX = new Float64Array(MAX_STEM_SAMPLES + 1);
 const stemLeftY = new Float64Array(MAX_STEM_SAMPLES + 1);
 const stemRightX = new Float64Array(MAX_STEM_SAMPLES + 1);
 const stemRightY = new Float64Array(MAX_STEM_SAMPLES + 1);
-const thornScratch: Array<{ x: number; y: number; nx: number; ny: number; tx: number; ty: number; side: number }> = [];
+const thornScratch: Array<{ x: number; y: number; nx: number; ny: number; tx: number; ty: number; side: number; kind: 'rose' | 'stipule' }> = [];
 
 function drawTaperedStemSegment(
   ctx: CanvasRenderingContext2D,
@@ -505,7 +515,9 @@ function drawTaperedStemSegment(
   palette: GardenPalette,
   witherProgress: number,
   showSapVein: boolean,
-  compact = false
+  compact = false,
+  variant: StemNode['flowerVariant'] = 'rose',
+  hasFlower = true
 ): Vec2 | null {
   if (tEnd <= tStart + 0.012) return null;
   const rawSteps = compact
@@ -514,9 +526,13 @@ function drawTaperedStemSegment(
   const steps = Math.min(MAX_STEM_SAMPLES, rawSteps);
   thornScratch.length = 0;
 
-  const thornIdxA = Math.floor(steps * 0.34);
-  const thornIdxB = Math.floor(steps * 0.68);
-  const needThorns = !compact && showSapVein && baseWidth >= 2.1 && witherProgress < 0.7;
+  const isRoseStem = variant === 'rose' || variant === 'doodle';
+  const thornIdx1 = Math.floor(steps * 0.26);
+  const thornIdx2 = Math.floor(steps * 0.50);
+  const thornIdx3 = Math.floor(steps * 0.74);
+  const stipuleIdx = Math.floor(steps * 0.58);
+  const needRoseThorns = isRoseStem && baseWidth >= 1.7 && witherProgress < 0.85;
+  const needLeafyStipule = !hasFlower && !isRoseStem && baseWidth >= 1.6 && witherProgress < 0.85;
 
   for (let i = 0; i <= steps; i++) {
     const t = tStart + (tEnd - tStart) * (i / steps);
@@ -551,8 +567,16 @@ function drawTaperedStemSegment(
     stemRightX[i] = px - nx * halfW;
     stemRightY[i] = py - ny * halfW;
 
-    if (needThorns && (i === thornIdxA || i === thornIdxB)) {
-      thornScratch.push({ x: px, y: py, nx, ny, tx, ty, side: i % 2 === 0 ? 1 : -1 });
+    if (needRoseThorns) {
+      if (i === thornIdx1) {
+        thornScratch.push({ x: px, y: py, nx, ny, tx, ty, side: 1, kind: 'rose' });
+      } else if (i === thornIdx2) {
+        thornScratch.push({ x: px, y: py, nx, ny, tx, ty, side: -1, kind: 'rose' });
+      } else if (!compact && i === thornIdx3 && tEnd > 0.78) {
+        thornScratch.push({ x: px, y: py, nx, ny, tx, ty, side: 1, kind: 'rose' });
+      }
+    } else if (needLeafyStipule && i === stipuleIdx && tEnd > 0.62) {
+      thornScratch.push({ x: px, y: py, nx, ny, tx, ty, side: 1, kind: 'stipule' });
     }
   }
 
@@ -569,27 +593,61 @@ function drawTaperedStemSegment(
   ctx.fill();
 
   if (thornScratch.length > 0) {
-    ctx.fillStyle = stemFill;
-    const thSize = baseWidth * 1.15;
     for (let i = 0; i < thornScratch.length; i++) {
       const th = thornScratch[i];
-      const s = th.side;
-      ctx.beginPath();
-      ctx.moveTo(th.x - th.tx * thSize * 0.5, th.y - th.ty * thSize * 0.5);
-      ctx.quadraticCurveTo(
-        th.x + th.nx * thSize * 0.9 * s,
-        th.y + th.ny * thSize * 0.9 * s,
-        th.x + th.nx * thSize * 1.45 * s - th.tx * thSize * 0.45,
-        th.y + th.ny * thSize * 1.45 * s - th.ty * thSize * 0.45
-      );
-      ctx.quadraticCurveTo(
-        th.x + th.nx * thSize * 0.35 * s + th.tx * thSize * 0.3,
-        th.y + th.ny * thSize * 0.35 * s + th.ty * thSize * 0.3,
-        th.x + th.tx * thSize * 0.55,
-        th.y + th.ty * thSize * 0.55
-      );
-      ctx.closePath();
-      ctx.fill();
+      if (th.kind === 'stipule') {
+        // Charming V-shaped vine node stipule (like hand-inked botanical leafy shoots)
+        const stLen = baseWidth * 1.65 * (1 - witherProgress * 0.35);
+        ctx.strokeStyle = stemFill;
+        ctx.lineWidth = Math.max(1.2, baseWidth * 0.52);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(th.x, th.y);
+        ctx.lineTo(
+          th.x + (th.nx * 0.82 - th.tx * 0.56) * stLen,
+          th.y + (th.ny * 0.82 - th.ty * 0.56) * stLen
+        );
+        ctx.moveTo(th.x, th.y);
+        ctx.lineTo(
+          th.x + (-th.nx * 0.78 - th.tx * 0.52) * stLen * 0.86,
+          th.y + (-th.ny * 0.78 - th.ty * 0.52) * stLen * 0.86
+        );
+        ctx.stroke();
+      } else {
+        // Authentic curved hooked rose prickle thorn with crisp darkened spine edge
+        const s = th.side;
+        const thSize = baseWidth * (variant === 'rose' ? 1.72 : 1.38) * (1 - witherProgress * 0.25);
+        const bx1 = th.x - th.tx * thSize * 0.62;
+        const by1 = th.y - th.ty * thSize * 0.62;
+        const tipX = th.x + th.nx * thSize * 1.58 * s - th.tx * thSize * 0.68;
+        const tipY = th.y + th.ny * thSize * 1.58 * s - th.ty * thSize * 0.68;
+        const bx2 = th.x + th.tx * thSize * 0.72;
+        const by2 = th.y + th.ty * thSize * 0.72;
+
+        ctx.beginPath();
+        ctx.moveTo(bx1, by1);
+        ctx.quadraticCurveTo(
+          th.x + th.nx * thSize * 0.82 * s - th.tx * thSize * 0.12,
+          th.y + th.ny * thSize * 0.82 * s - th.ty * thSize * 0.12,
+          tipX,
+          tipY
+        );
+        ctx.quadraticCurveTo(
+          th.x + th.nx * thSize * 0.42 * s + th.tx * thSize * 0.28,
+          th.y + th.ny * thSize * 0.42 * s + th.ty * thSize * 0.28,
+          bx2,
+          by2
+        );
+        ctx.closePath();
+        ctx.fillStyle = stemFill;
+        ctx.fill();
+
+        // Crisp subtle dark thorn ridge for high legibility
+        ctx.strokeStyle = rgba(palette.vein, 0.58 * (1 - witherProgress * 0.5));
+        ctx.lineWidth = Math.max(0.65, baseWidth * 0.18);
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
     }
   }
 
@@ -620,7 +678,9 @@ function drawTaperedStem(
   witherProgress = 0,
   showSapVein = true,
   hasArtBreak = false,
-  compact = false
+  compact = false,
+  variant: StemNode['flowerVariant'] = 'rose',
+  hasFlower = true
 ): void {
   if (tEnd <= tStart + 0.012) return;
   void hasArtBreak;
@@ -637,7 +697,9 @@ function drawTaperedStem(
     palette,
     witherProgress,
     showSapVein,
-    compact
+    compact,
+    variant,
+    hasFlower
   );
 
   // Luminous sap-flow pulse + tiny growing meristem bud bead traveling up actively extending stems
@@ -656,6 +718,10 @@ function drawTaperedStem(
   }
 }
 
+/**
+ * Species-specific botanical leaf renderer: every single flower species has its own
+ * authentic foliage silhouette, margin geometry, and venation pattern.
+ */
 function drawLeaf(
   ctx: CanvasRenderingContext2D,
   origin: Vec2,
@@ -666,10 +732,10 @@ function drawLeaf(
   hasDewdrop: boolean,
   witherFold: number,
   palette: GardenPalette,
-  showVeins = true
+  showVeins = true,
+  variant: StemNode['flowerVariant'] = 'rose'
 ): void {
   if (length < 2.2) return;
-  const width = length * 0.44 * (1 - witherFold * 0.34);
   // Leaves fold gracefully inward & droop down as they wither
   const foldedOffset = leafAngleOffset * (1 - witherFold * 0.65) + witherFold * 0.35;
 
@@ -677,67 +743,342 @@ function drawLeaf(
   ctx.translate(origin.x, origin.y);
   ctx.rotate(stemAngle + foldedOffset);
 
-  const bendY = curve * length * (0.34 + witherFold * 0.28);
+  const bendY = curve * length * (0.32 + witherFold * 0.28);
   const leafColor = witherFold > 0.02
     ? mixHex(palette.stem, '#7D664A', clamp(witherFold * 0.78, 0, 0.78))
     : palette.stem;
+  const veinStroke = rgba(palette.vein, 0.78);
+  const rimStroke = rgba(palette.vein, 0.52);
 
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.bezierCurveTo(
-    length * 0.30,
-    -width + bendY * 0.5,
-    length * 0.74,
-    -width * 0.52 + bendY,
-    length,
-    bendY * 0.75
-  );
-  ctx.bezierCurveTo(
-    length * 0.72,
-    width * 0.60 + bendY,
-    length * 0.30,
-    width * 0.86 + bendY * 0.4,
-    0,
-    0
-  );
-  ctx.closePath();
+  if (variant === 'cosmos') {
+    // Delicate wispy fern-like feathery cosmos fronds
+    const len = length * 1.16;
+    ctx.strokeStyle = leafColor;
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(1.1, len * 0.068);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(len * 0.5, bendY * 0.55, len, bendY * 0.75);
+    ctx.stroke();
+
+    const pairs = 4;
+    ctx.lineWidth = Math.max(0.85, len * 0.048);
+    for (let i = 1; i <= pairs; i++) {
+      const f = i / (pairs + 0.6);
+      const px = len * f;
+      const py = bendY * f * 0.72;
+      const frondLen = len * (0.42 - f * 0.16) * (1 - witherFold * 0.35);
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.quadraticCurveTo(
+          px + frondLen * 0.58,
+          py + s * frondLen * 0.42,
+          px + frondLen * 0.96,
+          py + s * frondLen * 0.74
+        );
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'lotus') {
+    // Rounded peltate notched lily-pad / lotus leaf with radiating spokes
+    const padR = length * 0.48 * (1 - witherFold * 0.26);
+    const petiole = length * 0.26;
+    ctx.strokeStyle = leafColor;
+    ctx.lineWidth = Math.max(1.1, length * 0.07);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(petiole, bendY * 0.22);
+    ctx.stroke();
+
+    const cx = petiole + padR * 0.82;
+    const cy = bendY * 0.34;
+    ctx.beginPath();
+    ctx.moveTo(cx - padR * 0.36, cy);
+    ctx.arc(cx, cy, padR, Math.PI + 0.34, Math.PI * 3 - 0.34);
+    ctx.closePath();
+    ctx.fillStyle = leafColor;
+    ctx.fill();
+    ctx.strokeStyle = rimStroke;
+    ctx.lineWidth = Math.max(0.75, length * 0.032);
+    ctx.stroke();
+
+    if (showVeins) {
+      ctx.strokeStyle = veinStroke;
+      ctx.lineWidth = Math.max(0.6, length * 0.028);
+      for (let k = -2; k <= 2; k++) {
+        const a = k * 0.52;
+        ctx.beginPath();
+        ctx.moveTo(cx - padR * 0.18, cy);
+        ctx.lineTo(cx + Math.cos(a) * padR * 0.82, cy + Math.sin(a) * padR * 0.82);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'tulip') {
+    // Sleek sweeping lance-shaped monocot ribbon leaf with parallel longitudinal veins
+    const len = length * 1.38;
+    const width = length * 0.26 * (1 - witherFold * 0.32);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(len * 0.24, -width * 1.05 + bendY * 0.3, len * 0.72, -width * 0.62 + bendY * 0.9, len, bendY * 0.85);
+    ctx.bezierCurveTo(len * 0.70, width * 0.52 + bendY * 0.9, len * 0.24, width * 0.95 + bendY * 0.3, 0, 0);
+    ctx.closePath();
+    ctx.fillStyle = leafColor;
+    ctx.fill();
+    ctx.strokeStyle = rimStroke;
+    ctx.lineWidth = Math.max(0.65, length * 0.028);
+    ctx.stroke();
+
+    if (showVeins) {
+      ctx.strokeStyle = veinStroke;
+      ctx.lineWidth = Math.max(0.6, length * 0.028);
+      for (const off of [-0.42, 0, 0.42]) {
+        ctx.beginPath();
+        ctx.moveTo(len * 0.06, width * off * 0.3);
+        ctx.quadraticCurveTo(len * 0.52, width * off * 0.56 + bendY * 0.58, len * 0.90, bendY * 0.80);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'poppy') {
+    // Deeply incised feathery pinnate lobed poppy leaf
+    const len = length * 1.18;
+    const w = length * 0.46 * (1 - witherFold * 0.30);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len * 0.22, -w * 0.62);
+    ctx.lineTo(len * 0.30, -w * 0.24);
+    ctx.lineTo(len * 0.52, -w * 0.86 + bendY * 0.35);
+    ctx.lineTo(len * 0.60, -w * 0.32 + bendY * 0.45);
+    ctx.lineTo(len * 0.80, -w * 0.62 + bendY * 0.65);
+    ctx.lineTo(len * 0.84, -w * 0.22 + bendY * 0.72);
+    ctx.lineTo(len, bendY * 0.78);
+    ctx.lineTo(len * 0.84, w * 0.22 + bendY * 0.72);
+    ctx.lineTo(len * 0.80, w * 0.62 + bendY * 0.65);
+    ctx.lineTo(len * 0.60, w * 0.32 + bendY * 0.45);
+    ctx.lineTo(len * 0.52, w * 0.86 + bendY * 0.35);
+    ctx.lineTo(len * 0.30, w * 0.24);
+    ctx.lineTo(len * 0.22, w * 0.62);
+    ctx.closePath();
+    ctx.fillStyle = leafColor;
+    ctx.fill();
+    ctx.strokeStyle = rimStroke;
+    ctx.lineWidth = Math.max(0.65, length * 0.03);
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    if (showVeins) {
+      ctx.beginPath();
+      ctx.moveTo(len * 0.04, 0);
+      ctx.quadraticCurveTo(len * 0.5, bendY * 0.48, len * 0.92, bendY * 0.76);
+      ctx.strokeStyle = veinStroke;
+      ctx.lineWidth = Math.max(0.75, length * 0.04);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'peony') {
+    // Lush 3-lobed compound peony leaf (central blade + twin flanking side leaflets)
+    const drawLobe = (rot: number, sc: number) => {
+      const l = length * sc;
+      const w = l * 0.40 * (1 - witherFold * 0.30);
+      ctx.save();
+      ctx.rotate(rot);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(l * 0.28, -w, l * 0.74, -w * 0.68, l, 0);
+      ctx.bezierCurveTo(l * 0.74, w * 0.68, l * 0.28, w, 0, 0);
+      ctx.closePath();
+      ctx.fillStyle = leafColor;
+      ctx.fill();
+      ctx.strokeStyle = rimStroke;
+      ctx.lineWidth = Math.max(0.65, length * 0.028);
+      ctx.stroke();
+      if (showVeins) {
+        ctx.beginPath();
+        ctx.moveTo(l * 0.06, 0);
+        ctx.lineTo(l * 0.86, 0);
+        ctx.strokeStyle = veinStroke;
+        ctx.lineWidth = Math.max(0.65, length * 0.034);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+    drawLobe(-0.56, 0.72);
+    drawLobe(0.56, 0.72);
+    drawLobe(0, 1.04);
+    ctx.restore();
+    return;
+  }
+
+  if (variant === 'doodle' || variant === 'doodle-daisy') {
+    // Expressive hand-drawn sketchbook doodle leaf with bold crisp dark ink midrib (matching user's reference!)
+    const isDaisy = variant === 'doodle-daisy';
+    const width = length * (isDaisy ? 0.50 : 0.44) * (1 - witherFold * 0.30);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    if (isDaisy) {
+      // Soft spoon-lobed playful daisy doodle silhouette
+      ctx.bezierCurveTo(length * 0.24, -width * 0.76 + bendY * 0.3, length * 0.68, -width * 1.08 + bendY * 0.8, length * 0.96, bendY * 0.70);
+      ctx.quadraticCurveTo(length * 1.04, bendY * 0.74, length * 0.96, bendY * 0.78);
+      ctx.bezierCurveTo(length * 0.68, width * 1.08 + bendY * 0.8, length * 0.24, width * 0.76 + bendY * 0.3, 0, 0);
+    } else {
+      ctx.bezierCurveTo(length * 0.30, -width * 1.02 + bendY * 0.45, length * 0.74, -width * 0.56 + bendY * 0.9, length, bendY * 0.74);
+      ctx.bezierCurveTo(length * 0.72, width * 0.62 + bendY * 0.9, length * 0.30, width * 0.90 + bendY * 0.4, 0, 0);
+    }
+    ctx.closePath();
+    ctx.fillStyle = leafColor;
+    ctx.fill();
+
+    // Bold, clean dark ink central midrib stroke (just like the reference cobalt-blue vine leaf!)
+    const inkColor = relativeLuminance(palette.stem) > 0.22 ? '#0B0B10' : palette.vein;
+    ctx.beginPath();
+    ctx.moveTo(length * 0.14, bendY * 0.08);
+    ctx.quadraticCurveTo(length * 0.52, bendY * 0.54, length * 0.86, bendY * 0.70);
+    ctx.strokeStyle = rgba(inkColor, 0.86 * (1 - witherFold * 0.4));
+    ctx.lineWidth = Math.max(1.15, length * 0.068);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    if (isDaisy && showVeins && length > 10) {
+      // Cute sketch rib ticks for doodle-daisy
+      ctx.lineWidth = Math.max(0.8, length * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(length * 0.42, bendY * 0.35);
+      ctx.lineTo(length * 0.58, bendY * 0.42 - width * 0.38);
+      ctx.moveTo(length * 0.46, bendY * 0.38);
+      ctx.lineTo(length * 0.62, bendY * 0.46 + width * 0.38);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Serrated / sculpted ovate blades: Rose (serrated sawtooth), Sakura (toothed blush), Camellia (glossy), Dahlia (sharp diamond)
+  const widthFactor =
+    variant === 'camellia' ? 0.54 :
+    variant === 'dahlia' ? 0.38 :
+    variant === 'sakura' ? 0.45 :
+    0.48; // rose
+  const width = length * widthFactor * (1 - witherFold * 0.34);
+
+  if (variant === 'rose' || variant === 'dahlia') {
+    // Authentic serrated toothed rose / dahlia leaflet margin
+    const teeth = variant === 'rose' ? 4 : 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let i = 1; i <= teeth; i++) {
+      const f0 = (i - 0.55) / (teeth + 0.5);
+      const f1 = i / (teeth + 0.45);
+      const env0 = Math.sin(f0 * Math.PI);
+      const env1 = Math.sin(f1 * Math.PI);
+      const notchScale = variant === 'rose' ? 0.82 : 0.74;
+      ctx.lineTo(length * f0, -width * env0 * 1.06 + bendY * f0 * 0.78);
+      ctx.lineTo(length * f1, -width * env1 * notchScale + bendY * f1 * 0.78);
+    }
+    ctx.lineTo(length, bendY * 0.75);
+    for (let i = teeth; i >= 1; i--) {
+      const f0 = (i - 0.55) / (teeth + 0.5);
+      const f1 = i / (teeth + 0.45);
+      const env0 = Math.sin(f0 * Math.PI);
+      const env1 = Math.sin(f1 * Math.PI);
+      const notchScale = variant === 'rose' ? 0.82 : 0.74;
+      ctx.lineTo(length * f1, width * env1 * notchScale + bendY * f1 * 0.78);
+      ctx.lineTo(length * f0, width * env0 * 1.06 + bendY * f0 * 0.78);
+    }
+    ctx.closePath();
+  } else {
+    // Smooth elliptic-ovate blade (Sakura, Camellia)
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(
+      length * 0.28,
+      -width + bendY * 0.45,
+      length * 0.74,
+      -width * (variant === 'camellia' ? 0.78 : 0.52) + bendY,
+      length,
+      bendY * 0.75
+    );
+    ctx.bezierCurveTo(
+      length * 0.72,
+      width * (variant === 'camellia' ? 0.78 : 0.58) + bendY,
+      length * 0.28,
+      width * 0.92 + bendY * 0.4,
+      0,
+      0
+    );
+    ctx.closePath();
+  }
+
   ctx.fillStyle = leafColor;
   ctx.fill();
 
-  ctx.strokeStyle = rgba(palette.vein, 0.48);
+  // Subtle species surface accents
+  if (variant === 'sakura' && witherFold < 0.35) {
+    // Delicate cherry-blush tip accent
+    ctx.fillStyle = rgba(palette.flower, 0.24 * (1 - witherFold));
+    ctx.beginPath();
+    ctx.ellipse(length * 0.74, bendY * 0.62, length * 0.22, width * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (variant === 'camellia' && witherFold < 0.35) {
+    // Glossy waxy specular highlight crescent on camellia foliage
+    ctx.fillStyle = rgba('#FFFFFF', 0.26 * (1 - witherFold));
+    ctx.beginPath();
+    ctx.ellipse(length * 0.46, -width * 0.34 + bendY * 0.35, length * 0.28, width * 0.16, -0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = rimStroke;
   ctx.lineWidth = Math.max(0.7, length * 0.032);
+  ctx.lineJoin = 'round';
   ctx.stroke();
 
   if (showVeins) {
     // Prominent central midrib vein
     ctx.beginPath();
-    ctx.moveTo(length * 0.04, 0);
-    ctx.quadraticCurveTo(length * 0.5, bendY * 0.65, length * 0.90, bendY * 0.74);
-    ctx.strokeStyle = rgba(palette.vein, 0.74);
-    ctx.lineWidth = Math.max(0.8, length * 0.045);
+    ctx.moveTo(length * 0.05, 0);
+    ctx.quadraticCurveTo(length * 0.5, bendY * 0.62, length * 0.90, bendY * 0.74);
+    ctx.strokeStyle = veinStroke;
+    ctx.lineWidth = Math.max(0.85, length * 0.048);
+    ctx.lineCap = 'round';
     ctx.stroke();
 
     // Delicate contrasting luminous vein highlight
     ctx.beginPath();
     ctx.moveTo(length * 0.08, -length * 0.015);
-    ctx.quadraticCurveTo(length * 0.5, bendY * 0.62 - length * 0.015, length * 0.82, bendY * 0.70);
-    ctx.strokeStyle = rgba(palette.line, 0.25 * (1 - witherFold * 0.7));
+    ctx.quadraticCurveTo(length * 0.5, bendY * 0.59 - length * 0.015, length * 0.82, bendY * 0.70);
+    ctx.strokeStyle = rgba(palette.line, 0.24 * (1 - witherFold * 0.7));
     ctx.lineWidth = Math.max(0.5, length * 0.02);
     ctx.stroke();
 
     // Branching lateral leaf veins
-    ctx.lineWidth = Math.max(0.55, length * 0.025);
-    ctx.strokeStyle = rgba(palette.vein, 0.48);
-    for (let i = 1; i <= 3; i++) {
-      const t = i * 0.22;
+    ctx.lineWidth = Math.max(0.55, length * 0.026);
+    ctx.strokeStyle = rgba(palette.vein, 0.52);
+    const veinPairs = variant === 'dahlia' ? 4 : 3;
+    for (let i = 1; i <= veinPairs; i++) {
+      const t = i * (0.72 / (veinPairs + 0.4));
       const vx = length * t;
-      const vy = bendY * (t * 0.8);
-      const vLen = width * (0.60 - i * 0.11);
+      const vy = bendY * (t * 0.78);
+      const vLen = width * (0.62 - i * 0.09);
       ctx.beginPath();
       ctx.moveTo(vx, vy);
-      ctx.quadraticCurveTo(vx + vLen * 0.5, vy - vLen * 0.32, vx + vLen * 0.88, vy - vLen * 0.72);
+      ctx.quadraticCurveTo(vx + vLen * 0.48, vy - vLen * 0.32, vx + vLen * 0.86, vy - vLen * 0.72);
       ctx.moveTo(vx, vy);
-      ctx.quadraticCurveTo(vx + vLen * 0.5, vy + vLen * 0.32, vx + vLen * 0.88, vy + vLen * 0.72);
+      ctx.quadraticCurveTo(vx + vLen * 0.48, vy + vLen * 0.32, vx + vLen * 0.86, vy + vLen * 0.72);
       ctx.stroke();
     }
   }
@@ -758,6 +1099,70 @@ function drawLeaf(
   }
 
   ctx.restore();
+}
+
+/**
+ * Forked terminal leaf cluster sprouting at the tips of pure leafy vine shoots (no flower),
+ * giving words a lush, natural mix of blooming flowers and graceful twin/triple leaf sprays.
+ */
+function drawTerminalLeafCluster(
+  ctx: CanvasRenderingContext2D,
+  tip: Vec2,
+  stemAngle: number,
+  fontSize: number,
+  scale: number,
+  witherProgress: number,
+  palette: GardenPalette,
+  showVeins: boolean,
+  variant: StemNode['flowerVariant'],
+  seed: number
+): void {
+  if (scale <= 0.05) return;
+  const baseLen = fontSize * (0.145 + (seed % 5) * 0.011) * scale;
+  const spread = 0.48 * (1 - witherProgress * 0.42);
+  // Forked twin leaf pair (iconic V-spray with crisp midribs)
+  drawLeaf(
+    ctx,
+    tip,
+    stemAngle,
+    -spread,
+    baseLen * 1.02,
+    -0.24,
+    seed % 3 === 0,
+    witherProgress,
+    palette,
+    showVeins,
+    variant
+  );
+  drawLeaf(
+    ctx,
+    tip,
+    stemAngle,
+    spread * 1.06,
+    baseLen * 0.90,
+    0.26,
+    false,
+    witherProgress,
+    palette,
+    showVeins,
+    variant
+  );
+  // Compound botanical shoots (rose / peony / dahlia) sprout a petite central terminal leaflet too
+  if (variant === 'rose' || variant === 'peony' || variant === 'dahlia') {
+    drawLeaf(
+      ctx,
+      tip,
+      stemAngle,
+      0.04 * (seed % 2 === 0 ? 1 : -1),
+      baseLen * 0.78,
+      0.10,
+      false,
+      witherProgress,
+      palette,
+      showVeins,
+      variant
+    );
+  }
 }
 
 const MAX_TENDRIL_SAMPLES = 48;
@@ -989,21 +1394,32 @@ function drawRoseFlower(
   ctx.fill();
 
   // Soft velvet cup shading inside the lower & inner curves of the bloom
-  ctx.fillStyle = rgba(col.flowerDeep, 0.30);
+  ctx.fillStyle = rgba(col.flowerDeep, 0.34);
   ctx.beginPath();
-  ctx.ellipse(0, radius * 0.14 * curl, radius * 0.62 * curl, radius * 0.44 * curl, 0.18, 0, Math.PI * 2);
+  ctx.ellipse(0, radius * 0.14 * curl, radius * 0.64 * curl, radius * 0.46 * curl, 0.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle overlapping inner petal depth halo for richer 3D bloom dimensionality
+  ctx.fillStyle = rgba(col.flower, 0.66);
+  ctx.beginPath();
+  ctx.ellipse(0, -radius * 0.04 * curl, radius * 0.52 * curl, radius * 0.42 * curl, -0.1, 0, Math.PI * 2);
   ctx.fill();
 
   // Luminous upper silk crest rim highlight along sculpted outer scalloped lobes
-  ctx.fillStyle = rgba(mixHex(col.flower, '#FFFFFF', 0.44), 0.22 * (1 - witherProgress * 0.7));
+  ctx.fillStyle = rgba(mixHex(col.flower, '#FFFFFF', 0.48), 0.26 * (1 - witherProgress * 0.7));
   ctx.beginPath();
   ctx.ellipse(-radius * 0.20 * curl, -radius * 0.46 * curl, radius * 0.38 * curl, radius * 0.16 * curl, -0.24, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = rgba(col.flowerDeep, 0.24);
+  ctx.fillStyle = rgba(col.flowerDeep, 0.28);
   ctx.beginPath();
-  ctx.arc(0, -radius * 0.04 * curl, radius * 0.34 * curl, 0, Math.PI * 2);
+  ctx.arc(0, -radius * 0.04 * curl, radius * 0.33 * curl, 0, Math.PI * 2);
   ctx.fill();
+
+  // Delicate outer contour edge definition
+  ctx.strokeStyle = rgba(col.flowerDeep, 0.36);
+  ctx.lineWidth = Math.max(0.7, radius * 0.03);
+  ctx.stroke();
 
   // Hand-drawn flowing botanical rose calligraphy: continuous inner spiral + scalloped wave arcs
   const lineW = Math.max(1.0, radius * 0.056);
@@ -1028,7 +1444,7 @@ function drawRoseFlower(
   }
   ctx.stroke();
 
-  // Graceful scalloped wave arcs framing the lower/outer rose petals (just like the reference)
+  // Graceful scalloped wave arcs framing the lower/outer rose petals
   ctx.lineWidth = Math.max(0.85, lineW * 0.88);
   for (let arc = 0; arc < 2; arc++) {
     const arcR = radius * (arc === 0 ? 0.62 : 0.78) * curl;
@@ -1426,9 +1842,10 @@ function drawDahliaFlower(
   }
 
   const lineW = Math.max(0.75, radius * 0.036);
-  const midTint = mixHex(col.flower, col.line, 0.22);
-  const innerTint = mixHex(col.flower, col.line, 0.40);
-  const coreTint = mixHex(col.flower, '#FFFFFF', 0.28);
+  const pMix = witherProgress <= 0.01 ? getPaletteMix(palette) : null;
+  const midTint = pMix ? pMix.dahliaMid : mixHex(col.flower, col.line, 0.22);
+  const innerTint = pMix ? pMix.dahliaInner : mixHex(col.flower, col.line, 0.40);
+  const coreTint = pMix ? pMix.dahliaCore : mixHex(col.flower, '#FFFFFF', 0.28);
 
   const tiers = [
     { count: 16, len: 1.10, width: 0.24, rot: 0, fill: col.flower, shadow: col.flowerDeep },
@@ -1485,7 +1902,7 @@ function drawDahliaFlower(
   ctx.beginPath();
   ctx.arc(0, 0, radius * 0.19 * curl, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = mixHex(col.line, '#F5CE62', 0.42);
+  ctx.strokeStyle = pMix ? pMix.dahliaGold : mixHex(col.line, '#F5CE62', 0.42);
   ctx.lineWidth = Math.max(0.85, radius * 0.036);
   ctx.beginPath();
   for (let i = 0; i <= 20; i++) {
@@ -1616,8 +2033,9 @@ function drawTulipFlower(
   const h = radius * 1.38 * curl;
   const w = radius * 0.98 * curl * (1 - witherProgress * 0.15);
   const lineW = Math.max(0.95, radius * 0.045);
-  const silkHighlight = mixHex(col.flower, col.line, 0.32);
-  const silkRim = mixHex(col.flower, '#FFFFFF', 0.48);
+  const pMix = witherProgress <= 0.01 ? getPaletteMix(palette) : null;
+  const silkHighlight = pMix ? pMix.tulipHighlight : mixHex(col.flower, col.line, 0.32);
+  const silkRim = pMix ? pMix.tulipRim : mixHex(col.flower, '#FFFFFF', 0.48);
   const calyxCol = witherProgress > 0.02
     ? mixHex(palette.stem, '#6D5B47', clamp(witherProgress * 0.72, 0, 0.72))
     : palette.stem;
@@ -2130,227 +2548,194 @@ function drawSilkPoppyFlower(
 }
 
 /**
- * Iconic Stained-Glass Monarch / Swallowtail Butterfly:
- * Deep velvet-ink outer wing borders framing luminous stained-glass color panes,
- * bold radiating wing venation, crisp double-row pearl marginal dots, twin graceful
- * swallowtail tips, subtle drop shadow, segmented velvet body & arching clubbed antennae.
+ * Hand-Drawn Sketchbook Doodle Butterfly:
+ * Charming organic rounded-scalloped ink wings with slightly offset watercolor wash fill,
+ * expressive double-stroke sketch outlines, playful inner doodle swirls & polka dots,
+ * cute striped doodle capsule body, and bouncy curly spiral-tipped antennae.
  */
 function drawButterfly(ctx: CanvasRenderingContext2D, b: Butterfly, palette: GardenPalette): void {
   const flapFore = Math.cos(b.flapPhase);
-  const flapHind = Math.cos(b.flapPhase - 0.32);
-  const foreScale = 0.22 + Math.abs(flapFore) * 0.78;
-  const hindScale = 0.26 + Math.abs(flapHind) * 0.74;
-  const s = b.size * 1.26;
+  const flapHind = Math.cos(b.flapPhase - 0.34);
+  const foreScale = 0.24 + Math.abs(flapFore) * 0.76;
+  const hindScale = 0.28 + Math.abs(flapHind) * 0.72;
+  const s = b.size * 1.24;
 
-  const wingPrimary = b.hueTint;
-  const wingWarm = mixHex(b.hueTint, palette.flower, 0.38);
-  const wingGlow = mixHex(b.hueTint, '#FFF7E6', 0.56);
-  const inkBorder = '#101016';
-  const pearlDot = '#FFFFFF';
   const isLightBg = relativeLuminance(palette.bg) > 0.36;
+  const wingWash = mixHex(b.hueTint, palette.flower, 0.34);
+  const hindWash = mixHex(palette.flower, palette.line, 0.32);
+  const inkLine = isLightBg ? '#14141C' : palette.line;
+  const accentDot = isLightBg ? palette.flowerDeep : '#FFFFFF';
+  const strokeW = Math.max(1.25, s * 0.068);
 
   ctx.save();
   ctx.translate(b.x, b.y);
   ctx.rotate(b.angle);
 
-  // Soft atmospheric wing aura
-  drawSoftGlow(ctx, s * 2.3, wingPrimary, isLightBg ? 0.15 : 0.32);
+  // Soft warm doodle aura
+  drawSoftGlow(ctx, s * 2.1, wingWash, isLightBg ? 0.14 : 0.28);
 
-  // Subtle floating drop shadow underneath for tactile 3D lift
-  ctx.save();
-  ctx.translate(0, s * 0.16);
-  ctx.fillStyle = isLightBg ? 'rgba(12, 12, 18, 0.12)' : 'rgba(0, 0, 0, 0.34)';
-  ctx.beginPath();
-  ctx.ellipse(s * 0.10, 0, s * 0.85, s * 0.48 * foreScale, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
   for (const side of [-1, 1]) {
-    // ── 1. Scalloped Swallowtail Hindwing ──
+    // ── 1. Rounded Doodle Hindwing ──
     ctx.save();
     ctx.scale(1, side * hindScale);
 
-    // Outer velvet-black scalloped wing silhouette with graceful swallowtail streamer
+    // Slightly offset watercolor wash for hand-printed sketchbook charm
     ctx.beginPath();
-    ctx.moveTo(-s * 0.04, 0);
-    ctx.bezierCurveTo(-s * 0.22, -s * 0.86, -s * 0.84, -s * 0.88, -s * 1.00, -s * 0.44);
-    ctx.quadraticCurveTo(-s * 1.08, -s * 0.36, -s * 1.02, -s * 0.28);
-    // Swallowtail extension streamer
-    ctx.bezierCurveTo(-s * 1.24, -s * 0.30, -s * 1.38, -s * 0.18, -s * 1.28, -s * 0.10);
-    ctx.bezierCurveTo(-s * 1.12, -s * 0.12, -s * 0.94, -s * 0.16, -s * 0.78, -s * 0.06);
-    ctx.bezierCurveTo(-s * 0.50, -s * 0.01, -s * 0.24, 0, -s * 0.04, 0);
+    ctx.moveTo(-s * 0.04, -s * 0.02);
+    ctx.bezierCurveTo(-s * 0.18, -s * 0.84, -s * 0.88, -s * 0.90, -s * 0.96, -s * 0.42);
+    ctx.bezierCurveTo(-s * 1.00, -s * 0.14, -s * 0.64, -s * 0.02, -s * 0.04, -s * 0.02);
     ctx.closePath();
-    ctx.fillStyle = inkBorder;
+    ctx.fillStyle = rgba(hindWash, isLightBg ? 0.82 : 0.76);
     ctx.fill();
 
-    // Inner luminous stained-glass hindwing pane
+    // Primary hand-sketched ink outline
+    ctx.strokeStyle = inkLine;
+    ctx.lineWidth = strokeW;
+    ctx.stroke();
+
+    // Subtle loose double-ink sketch echo along outer curve
     ctx.beginPath();
-    ctx.moveTo(-s * 0.10, -s * 0.04);
-    ctx.bezierCurveTo(-s * 0.24, -s * 0.68, -s * 0.72, -s * 0.70, -s * 0.84, -s * 0.36);
-    ctx.bezierCurveTo(-s * 0.86, -s * 0.16, -s * 0.62, -s * 0.08, -s * 0.10, -s * 0.04);
-    ctx.closePath();
-    ctx.fillStyle = wingWarm;
-    ctx.fill();
+    ctx.moveTo(-s * 0.18, -s * 0.16);
+    ctx.bezierCurveTo(-s * 0.34, -s * 0.76, -s * 0.82, -s * 0.80, -s * 0.88, -s * 0.38);
+    ctx.strokeStyle = rgba(inkLine, 0.44);
+    ctx.lineWidth = strokeW * 0.56;
+    ctx.stroke();
 
-    // Bright golden-tinted upper hindwing cell shimmer
-    ctx.fillStyle = rgba(wingGlow, 0.74);
+    // Playful doodle polka dot + tiny heart/teardrop accent inside hindwing
+    ctx.fillStyle = rgba(accentDot, 0.88);
     ctx.beginPath();
-    ctx.ellipse(-s * 0.42, -s * 0.32, s * 0.24, s * 0.15, -0.35, 0, Math.PI * 2);
+    ctx.arc(-s * 0.56, -s * 0.44, Math.max(1.4, s * 0.105), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = inkLine;
+    ctx.lineWidth = strokeW * 0.55;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(-s * 0.74, -s * 0.25, Math.max(0.95, s * 0.052), 0, Math.PI * 2);
+    ctx.fillStyle = inkLine;
     ctx.fill();
 
-    // Crisp black radiating hindwing veins dividing stained-glass cells
-    ctx.strokeStyle = inkBorder;
-    ctx.lineWidth = Math.max(0.85, s * 0.056);
-    ctx.lineCap = 'round';
-    for (const [vx, vy] of [
-      [-0.44, -0.68],
-      [-0.72, -0.58],
-      [-0.88, -0.38],
-      [-0.84, -0.18],
-    ]) {
-      ctx.beginPath();
-      ctx.moveTo(-s * 0.10, -s * 0.05);
-      ctx.quadraticCurveTo(s * vx * 0.52, s * vy * 0.64, s * vx, s * vy);
-      ctx.stroke();
-    }
-
-    // Jewel-bright hindwing crescent & marginal pearl dots along black rim
-    ctx.fillStyle = pearlDot;
-    for (const [dx, dy, dr] of [
-      [-0.88, -0.54, 0.040],
-      [-0.95, -0.40, 0.038],
-      [-0.96, -0.25, 0.036],
-      [-0.84, -0.12, 0.032],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(s * dx, s * dy, Math.max(0.75, s * dr), 0, Math.PI * 2);
-      ctx.fill();
-    }
     ctx.restore();
 
-    // ── 2. Iconic Swept Monarch Forewing ──
+    // ── 2. Expressive Rounded Doodle Forewing ──
     ctx.save();
     ctx.scale(1, side * foreScale);
 
-    // Bold black swept outer forewing silhouette
+    // Offset painted wash silhouette
     ctx.beginPath();
     ctx.moveTo(s * 0.04, 0);
-    ctx.bezierCurveTo(s * 0.20, -s * 1.04, s * 0.94, -s * 1.24, s * 1.28, -s * 0.62);
-    ctx.bezierCurveTo(s * 1.34, -s * 0.34, s * 1.08, -s * 0.12, s * 0.68, -s * 0.04);
-    ctx.bezierCurveTo(s * 0.40, 0, s * 0.18, 0, s * 0.04, 0);
+    ctx.bezierCurveTo(s * 0.18, -s * 1.02, s * 0.96, -s * 1.18, s * 1.16, -s * 0.60);
+    ctx.bezierCurveTo(s * 1.24, -s * 0.28, s * 0.86, -s * 0.08, s * 0.04, 0);
     ctx.closePath();
-    ctx.fillStyle = inkBorder;
+    ctx.fillStyle = rgba(wingWash, isLightBg ? 0.86 : 0.82);
     ctx.fill();
 
-    // Luminous inner stained-glass forewing field (inset cleanly inside the velvet-black border)
-    ctx.beginPath();
-    ctx.moveTo(s * 0.12, -s * 0.05);
-    ctx.bezierCurveTo(s * 0.26, -s * 0.84, s * 0.78, -s * 0.96, s * 1.00, -s * 0.52);
-    ctx.bezierCurveTo(s * 1.04, -s * 0.30, s * 0.84, -s * 0.14, s * 0.54, -s * 0.08);
-    ctx.closePath();
-    ctx.fillStyle = wingPrimary;
-    ctx.fill();
-
-    // Radiant sunlit inner wing cell glow
-    ctx.fillStyle = rgba(wingGlow, 0.68);
-    ctx.beginPath();
-    ctx.ellipse(s * 0.46, -s * 0.42, s * 0.26, s * 0.16, -0.48, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp black structural veins creating stained-glass Monarch cells
-    ctx.strokeStyle = inkBorder;
-    ctx.lineWidth = Math.max(0.95, s * 0.062);
-    ctx.lineCap = 'round';
-    // Discal cell crossbar
-    ctx.beginPath();
-    ctx.moveTo(s * 0.14, -s * 0.08);
-    ctx.quadraticCurveTo(s * 0.46, -s * 0.56, s * 0.74, -s * 0.82);
-    ctx.moveTo(s * 0.46, -s * 0.52);
-    ctx.lineTo(s * 0.68, -s * 0.32);
+    // Bold expressive hand-drawn ink outline
+    ctx.strokeStyle = inkLine;
+    ctx.lineWidth = strokeW;
     ctx.stroke();
 
-    for (const [vx, vy] of [
-      [0.88, -0.78],
-      [1.06, -0.58],
-      [1.08, -0.36],
-      [0.92, -0.18],
-    ]) {
-      ctx.beginPath();
-      ctx.moveTo(s * 0.24, -s * 0.18);
-      ctx.quadraticCurveTo(s * vx * 0.56, s * vy * 0.64, s * vx, s * vy);
-      ctx.stroke();
-    }
-
-    // Signature bright apical stained-glass spots near dark wingtip
-    ctx.fillStyle = wingGlow;
+    // Loose sketchy secondary accent arc
     ctx.beginPath();
-    ctx.ellipse(s * 1.06, -s * 0.62, s * 0.075, s * 0.042, -0.55, 0, Math.PI * 2);
+    ctx.moveTo(s * 0.20, -s * 0.18);
+    ctx.bezierCurveTo(s * 0.36, -s * 0.92, s * 0.90, -s * 1.04, s * 1.08, -s * 0.56);
+    ctx.strokeStyle = rgba(inkLine, 0.45);
+    ctx.lineWidth = strokeW * 0.54;
+    ctx.stroke();
+
+    // Charming hand-drawn spiral doodle swirl inside each forewing
+    ctx.beginPath();
+    const swCx = s * 0.64;
+    const swCy = -s * 0.52;
+    for (let i = 0; i <= 18; i++) {
+      const f = i / 18;
+      const th = f * 1.65 * Math.PI * 2 + 0.4;
+      const rr = s * 0.22 * f;
+      const sx = swCx + Math.cos(th) * rr;
+      const sy = swCy + Math.sin(th) * rr * 0.85;
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.strokeStyle = rgba(inkLine, 0.82);
+    ctx.lineWidth = strokeW * 0.68;
+    ctx.stroke();
+
+    // Playful tiny doodle wing-tip dots
+    ctx.fillStyle = accentDot;
+    ctx.beginPath();
+    ctx.arc(s * 0.94, -s * 0.62, Math.max(1.1, s * 0.068), 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(s * 1.15, -s * 0.50, s * 0.062, s * 0.036, -0.45, 0, Math.PI * 2);
+    ctx.arc(s * 0.96, -s * 0.36, Math.max(0.9, s * 0.048), 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp pearl-white marginal edge dots along black outer forewing border
-    ctx.fillStyle = pearlDot;
-    for (const [dx, dy, dr] of [
-      [1.18, -0.62, 0.042],
-      [1.22, -0.47, 0.040],
-      [1.16, -0.33, 0.038],
-      [1.03, -0.21, 0.035],
-      [0.86, -0.12, 0.032],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(s * dx, s * dy, Math.max(0.8, s * dr), 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // Short sketchy rib dashes radiating from wing root
+    ctx.strokeStyle = rgba(inkLine, 0.62);
+    ctx.lineWidth = strokeW * 0.52;
+    ctx.beginPath();
+    ctx.moveTo(s * 0.14, -s * 0.08);
+    ctx.lineTo(s * 0.44, -s * 0.28);
+    ctx.moveTo(s * 0.18, -s * 0.04);
+    ctx.lineTo(s * 0.52, -s * 0.14);
+    ctx.stroke();
 
     ctx.restore();
   }
 
-  // ── 3. Segmented Velvet Body, Thorax Pearls, Head & Arching Clubbed Antennae ──
-  ctx.fillStyle = inkBorder;
-  // Tapered segmented abdomen
-  ctx.beginPath();
-  ctx.ellipse(-s * 0.24, 0, s * 0.34, s * 0.072, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Thorax
-  ctx.beginPath();
-  ctx.ellipse(s * 0.16, 0, s * 0.18, s * 0.105, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Head
-  ctx.beginPath();
-  ctx.arc(s * 0.36, 0, s * 0.082, 0, Math.PI * 2);
-  ctx.fill();
+  // ── 3. Cute Hand-Sketched Striped Body, Head & Curly Spiral Doodle Antennae ──
+  ctx.fillStyle = isLightBg ? '#181820' : palette.flowerDeep;
+  ctx.strokeStyle = inkLine;
+  ctx.lineWidth = strokeW * 0.85;
 
-  // Signature white Monarch thorax specks & subtle rim highlight
-  ctx.fillStyle = pearlDot;
-  for (const [px, py] of [
-    [0.14, -0.048],
-    [0.14, 0.048],
-    [0.24, -0.038],
-    [0.24, 0.038],
-    [0.37, -0.048],
-    [0.37, 0.048],
-  ]) {
+  // Plump tapered doodle capsule body
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.10, 0, s * 0.40, s * 0.095, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cute doodle stripe ticks across abdomen
+  ctx.strokeStyle = rgba(isLightBg ? '#FFFFFF' : palette.line, 0.72);
+  ctx.lineWidth = strokeW * 0.48;
+  for (const bx of [-0.30, -0.18, -0.06]) {
     ctx.beginPath();
-    ctx.arc(s * px, s * py, Math.max(0.65, s * 0.022), 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(s * bx, -s * 0.068);
+    ctx.lineTo(s * bx, s * 0.068);
+    ctx.stroke();
   }
 
-  // Gracefully curved twin clubbed antennae
-  const antennaStroke = isLightBg ? inkBorder : mixHex(palette.text, '#FFFFFF', 0.45);
-  ctx.strokeStyle = antennaStroke;
-  ctx.lineWidth = Math.max(0.8, s * 0.038);
-  ctx.lineCap = 'round';
+  // Round doodle head
+  ctx.fillStyle = isLightBg ? '#181820' : palette.flowerDeep;
+  ctx.strokeStyle = inkLine;
+  ctx.lineWidth = strokeW * 0.85;
+  ctx.beginPath();
+  ctx.arc(s * 0.36, 0, s * 0.098, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Bouncy curly spiral-tipped doodle antennae
+  ctx.strokeStyle = inkLine;
+  ctx.lineWidth = strokeW * 0.72;
   for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.moveTo(s * 0.40, side * s * 0.032);
-    ctx.quadraticCurveTo(s * 0.62, side * s * 0.14, s * 0.74, side * s * 0.30);
+    ctx.moveTo(s * 0.42, side * s * 0.036);
+    ctx.bezierCurveTo(
+      s * 0.62,
+      side * s * 0.10,
+      s * 0.76,
+      side * s * 0.30,
+      s * 0.68,
+      side * s * 0.36
+    );
+    ctx.quadraticCurveTo(
+      s * 0.59,
+      side * s * 0.38,
+      s * 0.63,
+      side * s * 0.29
+    );
     ctx.stroke();
-    ctx.fillStyle = antennaStroke;
-    ctx.beginPath();
-    ctx.arc(s * 0.75, side * s * 0.31, Math.max(1.0, s * 0.042), 0, Math.PI * 2);
-    ctx.fill();
   }
 
   ctx.restore();
@@ -2515,9 +2900,13 @@ function getBackdropCanvas(
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const qGlow = Math.round(glow * 100);
-  const key = `${width}x${height}|${palette.bg}|${palette.flower}|${palette.stem}|${palette.line}|${qGlow}|${disableAmbientBg ? 1 : 0}`;
+  const key = `${RENDER_CACHE_VERSION}|${width}x${height}|${palette.bg}|${palette.flower}|${palette.stem}|${palette.line}|${qGlow}|${disableAmbientBg ? 1 : 0}`;
   const hit = backdropCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    backdropCache.delete(key);
+    backdropCache.set(key, hit);
+    return hit;
+  }
 
   const cv = document.createElement('canvas');
   cv.width = width;
@@ -2676,26 +3065,33 @@ function getFlowerHeadSprite(
   baseRadius: number,
   petalSeed: number,
   palette: GardenPalette,
-  isLightBg: boolean
+  isLightBg: boolean,
+  compact = false
 ): FlowerHeadSprite | null {
   if (typeof document === 'undefined') return null;
-  const baseR = Math.max(6, Math.round(baseRadius));
-  const key = `${variant}|${palette.id}|${palette.flower}|${palette.flowerDeep}|${palette.stem}|${palette.line}|${petalSeed}|${baseR}|${isLightBg ? 1 : 0}`;
+  // Quantize sprite radius to 2px steps so dynamic typing font-scaling gets high cache hit rates
+  const baseR = Math.max(6, Math.round(baseRadius / 2) * 2);
+  const ss = compact ? 1.5 : 2;
+  const key = `${RENDER_CACHE_VERSION}|${variant}|${palette.id}|${palette.flower}|${palette.flowerDeep}|${palette.stem}|${palette.line}|${petalSeed}|${baseR}|${isLightBg ? 1 : 0}|${ss}`;
   const hit = flowerSpriteCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    // Refresh LRU order so active blooms stay hot in cache
+    flowerSpriteCache.delete(key);
+    flowerSpriteCache.set(key, hit);
+    return hit;
+  }
 
   const half = Math.ceil(baseR * 1.65) + 6;
-  const ss = 2; // 2x supersampled crisp vector stamp
   const cv = document.createElement('canvas');
-  cv.width = half * 2 * ss;
-  cv.height = half * 2 * ss;
+  cv.width = Math.round(half * 2 * ss);
+  cv.height = Math.round(half * 2 * ss);
   const g = cv.getContext('2d');
   if (!g) return null;
 
   g.setTransform(ss, 0, 0, ss, half * ss, half * ss);
   drawFlowerBody(g, variant, baseR, petalSeed, palette, isLightBg, 0);
 
-  if (flowerSpriteCache.size >= 140) {
+  if (flowerSpriteCache.size >= 180) {
     const oldest = flowerSpriteCache.keys().next().value;
     if (oldest !== undefined) flowerSpriteCache.delete(oldest);
   }
@@ -2912,7 +3308,9 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         geom.witherProgress,
         settings.vinesEnabled,
         false,
-        isCompactCanvas
+        isCompactCanvas,
+        stem.flowerVariant,
+        stem.hasFlower
       );
     }
     drawTaperedStem(
@@ -2929,7 +3327,9 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       geom.witherProgress,
       settings.vinesEnabled,
       stem.hasArtBreak,
-      isCompactCanvas
+      isCompactCanvas,
+      stem.flowerVariant,
+      stem.hasFlower
     );
 
     // Curling vine tendrils (controlled by Vines On/Off; curated natural length)
@@ -2973,7 +3373,7 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       );
     }
 
-    // Veined leaves + glistening dewdrops
+    // Species-specific veined leaves + glistening dewdrops
     for (const leaf of stem.leaves) {
       if (leaf.t < geom.startT + 0.04 || geom.growth < leaf.t + 0.05) continue;
       const leafProgress = clamp((geom.growth - leaf.t) / 0.25, 0, 1);
@@ -2995,8 +3395,33 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         leaf.hasDewdrop,
         geom.witherProgress,
         palette,
-        settings.vinesEnabled
+        settings.vinesEnabled,
+        stem.flowerVariant
       );
+    }
+
+    // Pure leafy shoots (stems without a flower) end in a graceful forked twin/triple leaf spray
+    if (!stem.hasFlower && geom.growth > 0.34) {
+      const tipProgress = clamp((geom.growth - 0.34) / 0.56, 0, 1);
+      const tipScale = geom.witherProgress > 0
+        ? tipProgress * (1 - easeInOutCubic(geom.witherProgress) * 0.76)
+        : easeOutBack(tipProgress);
+      if (tipScale > 0.05) {
+        const tip = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
+        const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
+        drawTerminalLeafCluster(
+          ctx,
+          tip,
+          Math.atan2(tan.y, tan.x),
+          fontSize,
+          tipScale,
+          geom.witherProgress,
+          palette,
+          settings.vinesEnabled,
+          stem.flowerVariant,
+          stem.id
+        );
+      }
     }
 
     ctx.restore();
@@ -3075,8 +3500,16 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
 
     paintVariantGlow(ctx, fl.variant, r, palette, glowBoost, isLightBg, fl.witherProgress);
 
-    if (!isPaletteTransitioning && fl.bloomProgress >= 0.995 && fl.witherProgress <= 0.005 && r >= 6) {
-      const sprite = getFlowerHeadSprite(fl.variant, fl.baseRadius, fl.petalSeed, palette, isLightBg);
+    // Use supersampled cached sprite for both unfurling and steady blooms (huge speedup on mobile & rapid typing)
+    if (!isPaletteTransitioning && fl.witherProgress <= 0.005 && r >= 6) {
+      const sprite = getFlowerHeadSprite(
+        fl.variant,
+        fl.baseRadius,
+        fl.petalSeed,
+        palette,
+        isLightBg,
+        isCompactCanvas
+      );
       if (sprite) {
         const sc = r / sprite.baseR;
         ctx.drawImage(
@@ -3146,24 +3579,9 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       letterScaleY = sc;
       witherDriftY = (1 - smoothEp) * fontSize * 0.04;
     } else if (letter.status === 'withering' || letter.status === 'clearing') {
-      const dur = letter.status === 'withering' ? WITHER_DURATION_MS : CLEAR_DURATION_MS;
-      const startAt = letter.status === 'withering' ? letter.witherAt : letter.clearAt;
-      witherProgress = clamp((now - startAt) / dur, 0, 1);
-
-      if (witherProgress > 0) {
-        // Calm, continuous natural fade & gentle downward settle (zero popup, zero bounce, zero ghost echo)
-        const wEase = easeInOutCubic(witherProgress);
-        const fadeP = clamp((witherProgress - 0.05) / 0.95, 0, 1);
-        const breezeDir = letter.id % 2 === 0 ? 1 : -1;
-
-        letterAlpha = Math.max(0, 1 - easeOutCubic(fadeP));
-        letterScaleX = 1 - wEase * 0.07;
-        letterScaleY = 1 - wEase * 0.09;
-        witherDriftX = wEase * breezeDir * fontSize * 0.035;
-        witherDriftY = wEase * fontSize * 0.085;
-        witherTilt = wEase * breezeDir * 0.038;
-        witherSkewX = 0;
-      }
+      // Backspace / clear removes the letter text immediately and cleanly;
+      // only veins, stems, leaves, tendrils, and flowers animate their smooth withering.
+      continue;
     }
 
     if (letterAlpha <= 0.005) continue;
@@ -3705,6 +4123,28 @@ export function buildGardenSVG(
       }
       bucket.push(`<path d="${pts.join(' ')}" fill="none" stroke="${palette.stem}" stroke-width="${(baseW * 0.78).toFixed(1)}" stroke-linecap="round"/>`);
 
+      // Prominent curved rose prickle thorns in vector SVG export
+      if (stem.flowerVariant === 'rose' || stem.flowerVariant === 'doodle') {
+        const thornTs = [0.28, 0.56];
+        for (let ti = 0; ti < thornTs.length; ti++) {
+          const tt = thornTs[ti];
+          if (geom.growth < tt + 0.04) continue;
+          const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, tt);
+          const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, tt);
+          const len = Math.hypot(tan.x, tan.y) || 1;
+          const tx = tan.x / len;
+          const ty = tan.y / len;
+          const nx = -ty;
+          const ny = tx;
+          const s = ti % 2 === 0 ? 1 : -1;
+          const thSz = baseW * 1.55;
+          const pA = `${(pt.x - tx * thSz * 0.55).toFixed(1)},${(pt.y - ty * thSz * 0.55).toFixed(1)}`;
+          const pTip = `${(pt.x + nx * thSz * 1.5 * s - tx * thSz * 0.6).toFixed(1)},${(pt.y + ny * thSz * 1.5 * s - ty * thSz * 0.6).toFixed(1)}`;
+          const pB = `${(pt.x + tx * thSz * 0.65).toFixed(1)},${(pt.y + ty * thSz * 0.65).toFixed(1)}`;
+          bucket.push(`<path data-thorn="rose" d="M${pA} Q${(pt.x + nx * thSz * 0.75 * s).toFixed(1)},${(pt.y + ny * thSz * 0.75 * s).toFixed(1)} ${pTip} Q${(pt.x + nx * thSz * 0.35 * s).toFixed(1)},${(pt.y + ny * thSz * 0.35 * s).toFixed(1)} ${pB} Z" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.7"/>`);
+        }
+      }
+
       if (settings.vinesEnabled) {
         for (const td of stem.tendrils) {
           if (td.t < geom.startT + 0.04 || geom.growth < td.t + 0.04) continue;
@@ -3732,21 +4172,25 @@ export function buildGardenSVG(
         }
       }
 
+      const emitSvgLeaf = (px: number, py: number, deg: number, len: number, isTerminal = false) => {
+        const wid = len * (stem.flowerVariant === 'tulip' ? 0.26 : 0.42);
+        const effLen = stem.flowerVariant === 'tulip' ? len * 1.28 : len;
+        bucket.push(
+          `<g${isTerminal ? ' data-terminal-leaf="true"' : ''} transform="translate(${px.toFixed(1)},${py.toFixed(1)}) rotate(${deg.toFixed(1)})">` +
+            `<path d="M0,0 C${(effLen * 0.32).toFixed(1)},${(-wid).toFixed(1)} ${(effLen * 0.75).toFixed(1)},${(-wid * 0.5).toFixed(1)} ${effLen.toFixed(1)},0 C${(effLen * 0.75).toFixed(1)},${(wid * 0.55).toFixed(1)} ${(effLen * 0.32).toFixed(1)},${(wid * 0.85).toFixed(1)} 0,0 Z" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.9"/>` +
+            (settings.vinesEnabled
+              ? `<line x1="${(effLen * 0.08).toFixed(1)}" y1="0" x2="${(effLen * 0.86).toFixed(1)}" y2="0" stroke="${palette.vein}" stroke-width="1.15" stroke-linecap="round"/>`
+              : '') +
+            `</g>`
+        );
+      };
+
       for (const leaf of stem.leaves) {
         if (leaf.t < geom.startT + 0.04 || geom.growth < leaf.t + 0.05) continue;
         const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t);
         const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t);
         const deg = ((Math.atan2(tan.y, tan.x) + leaf.angle) * 180) / Math.PI;
-        const len = leaf.size * fontSize;
-        const wid = len * 0.42;
-        bucket.push(
-          `<g transform="translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)}) rotate(${deg.toFixed(1)})">` +
-            `<path d="M0,0 C${(len * 0.32).toFixed(1)},${(-wid).toFixed(1)} ${(len * 0.75).toFixed(1)},${(-wid * 0.5).toFixed(1)} ${len.toFixed(1)},0 C${(len * 0.75).toFixed(1)},${(wid * 0.55).toFixed(1)} ${(len * 0.32).toFixed(1)},${(wid * 0.85).toFixed(1)} 0,0 Z" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.9"/>` +
-            (settings.vinesEnabled
-              ? `<line x1="${(len * 0.06).toFixed(1)}" y1="0" x2="${(len * 0.86).toFixed(1)}" y2="0" stroke="${palette.vein}" stroke-width="1"/>`
-              : '') +
-            `</g>`
-        );
+        emitSvgLeaf(pt.x, pt.y, deg, leaf.size * fontSize, false);
       }
 
       if (stem.hasFlower && geom.bloomScale > 0.1) {
@@ -3758,6 +4202,14 @@ export function buildGardenSVG(
         bucket.push(
           `<g transform="translate(${tip.x.toFixed(1)},${tip.y.toFixed(1)}) rotate(${deg.toFixed(1)})">${buildFlowerSVGGroup(stem.flowerVariant, r, palette, settings.glow, isLightBg)}</g>`
         );
+      } else if (!stem.hasFlower && geom.growth > 0.45) {
+        // Forked twin terminal leaf spray for pure leafy vine shoots
+        const tip = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
+        const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
+        const baseDeg = (Math.atan2(tan.y, tan.x) * 180) / Math.PI;
+        const tLen = fontSize * 0.155;
+        emitSvgLeaf(tip.x, tip.y, baseDeg - 28, tLen, true);
+        emitSvgLeaf(tip.x, tip.y, baseDeg + 30, tLen * 0.88, true);
       }
     }
   }

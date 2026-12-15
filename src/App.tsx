@@ -152,21 +152,38 @@ export default function App() {
     [warmNextQuote]
   );
 
+  const hasSavedTypeSessionRef = useRef(false);
+
   const handleModeChange = useCallback(
     (nextMode: AppMode) => {
       if (nextMode === mode) return;
+
       if (nextMode === 'poster') {
-        const typed = typeCanvasRef.current?.getCurrentText();
-        if (typed && typed.length > 0) {
-          setPosterText(typed);
+        if (mode === 'type') {
+          // Only sync Type mode text into Poster Studio — never Speed mode sentences
+          const typed = typeCanvasRef.current?.getCurrentText();
+          if (typed && typed.length > 0) {
+            setPosterText(typed);
+          }
+        } else if (mode === 'speed') {
+          // Clear Speed mode text immediately so it never lingers when leaving Speed
+          typeCanvasRef.current?.resetImmediate();
         }
         setTuneOpen(false);
       } else if (nextMode === 'speed') {
+        if (mode === 'type') {
+          typeCanvasRef.current?.saveTypeSession();
+          hasSavedTypeSessionRef.current = true;
+        }
         setTuneOpen(false);
-        startFreshSpeedSentence(speedSessionRef.current.sentence, true);
-      } else if (mode === 'speed' && nextMode === 'type') {
-        typeCanvasRef.current?.witherForNewSentence();
+        startFreshSpeedSentence(speedSessionRef.current.sentence, false);
+      } else if (nextMode === 'type') {
+        if (mode === 'speed' || hasSavedTypeSessionRef.current) {
+          typeCanvasRef.current?.restoreTypeSession();
+          hasSavedTypeSessionRef.current = false;
+        }
       }
+
       setMode(nextMode);
     },
     [mode, startFreshSpeedSentence]
@@ -212,7 +229,10 @@ export default function App() {
   );
 
   const handleExportHTML = useCallback(() => {
-    const currentText = typeCanvasRef.current?.getCurrentText() || 'in bloom';
+    const currentText =
+      mode === 'poster'
+        ? posterText.trim() || 'in bloom'
+        : typeCanvasRef.current?.getCurrentText() || 'in bloom';
     const html = buildStandaloneHtml({
       text: currentText,
       paletteIndex,
@@ -235,7 +255,22 @@ export default function App() {
     link.click();
     document.body.removeChild(link);
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
-  }, [paletteIndex, settings]);
+  }, [mode, posterText, paletteIndex, settings]);
+
+  const handleReady = useCallback(() => setFontsReady(true), []);
+  const handleSkipLoader = useCallback(() => setUserSkipped(true), []);
+  const handleNewSentence = useCallback(
+    () => startFreshSpeedSentence(speedSessionRef.current.sentence),
+    [startFreshSpeedSentence]
+  );
+  const handleFocusInput = useCallback(() => typeCanvasRef.current?.focusInput(), []);
+  const handleToggleTune = useCallback(() => setTuneOpen((o) => !o), []);
+  const handleCloseTune = useCallback(() => setTuneOpen(false), []);
+  const handleExportPNG = useCallback(() => typeCanvasRef.current?.exportPNG(), []);
+  const handleExportSVG = useCallback(() => typeCanvasRef.current?.exportSVG(), []);
+  const handleMobileCut = useCallback(() => typeCanvasRef.current?.spaceCut(), []);
+  const handleMobileWither = useCallback(() => typeCanvasRef.current?.backspaceWither(), []);
+  const handleMobileClear = useCallback(() => typeCanvasRef.current?.enterClear(), []);
 
   return (
     <main className="relative h-full w-full overflow-hidden">
@@ -249,12 +284,12 @@ export default function App() {
         paused={showLoader}
         speedSentence={mode === 'speed' ? speedSession.sentence : undefined}
         onSpeedKey={handleSpeedKey}
-        onReady={() => setFontsReady(true)}
+        onReady={handleReady}
       />
 
       <AnimatePresence>
         {showLoader && (
-          <GardenLoader palette={palette} onSkip={() => setUserSkipped(true)} />
+          <GardenLoader palette={palette} onSkip={handleSkipLoader} />
         )}
       </AnimatePresence>
 
@@ -265,8 +300,8 @@ export default function App() {
             palette={palette}
             glass={glass}
             loadingSentence={loadingSentence}
-            onNewSentence={() => startFreshSpeedSentence(speedSessionRef.current.sentence)}
-            onTapFocus={() => typeCanvasRef.current?.focusInput()}
+            onNewSentence={handleNewSentence}
+            onTapFocus={handleFocusInput}
           />
         )}
       </AnimatePresence>
@@ -296,15 +331,15 @@ export default function App() {
         settings={settings}
         onSettingsChange={handleSettingsChange}
         tuneOpen={tuneOpen}
-        onToggleTune={() => setTuneOpen((o) => !o)}
-        onCloseTune={() => setTuneOpen(false)}
-        onExportPNG={() => typeCanvasRef.current?.exportPNG()}
-        onExportSVG={() => typeCanvasRef.current?.exportSVG()}
+        onToggleTune={handleToggleTune}
+        onCloseTune={handleCloseTune}
+        onExportPNG={handleExportPNG}
+        onExportSVG={handleExportSVG}
         onExportHTML={handleExportHTML}
-        onFocusKeyboard={() => typeCanvasRef.current?.focusInput()}
-        onMobileCut={() => typeCanvasRef.current?.spaceCut()}
-        onMobileWither={() => typeCanvasRef.current?.backspaceWither()}
-        onMobileClear={() => typeCanvasRef.current?.enterClear()}
+        onFocusKeyboard={handleFocusInput}
+        onMobileCut={handleMobileCut}
+        onMobileWither={handleMobileWither}
+        onMobileClear={handleMobileClear}
       />
     </main>
   );

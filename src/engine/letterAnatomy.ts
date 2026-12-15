@@ -169,10 +169,79 @@ export function getLetterAnatomy(char: string): LetterAnatomyProfile {
   };
 }
 
+const NARROW_CHARS = new Set(['i', 'j', 'l', 'I', 'f', 't', 'r', '1']);
+
+/** Approximate rendered glyph advance width divided by fontSize for accurate 2D clearance math. */
+export function getGlyphWidthRatio(char: string): number {
+  if (!char || char === ' ') return 0.34;
+  if (WIDE_CHARS.has(char)) return 0.80;
+  if (NARROW_CHARS.has(char)) return 0.32;
+  if (char >= 'A' && char <= 'Z') return 0.66;
+  return 0.54;
+}
+
 /**
- * Push a flower tip gently outward from a character's legibility-critical core
- * (enclosed counters, crossbars, or 'i'/'j' tittles) so every letter of the word
- * remains effortlessly readable even when vines weave right across the letterform.
+ * Check whether a flower head of radius `flowerSize` (in fontSize units) centered at
+ * `(anchorU * wRatio + reachX, anchorV + reachY)` would visibly bury or cover a letter's
+ * critical stroke body (bowl/counter or tall ascender/cap-height spine).
+ */
+export function isBloomOverlappingLetterBody(
+  char: string,
+  anchorU: number,
+  anchorV: number,
+  reachX: number,
+  reachY: number,
+  flowerSize = 0.16
+): boolean {
+  if (!char || char === ' ') return false;
+  const profile = getLetterAnatomy(char);
+  const wRatio = getGlyphWidthRatio(char);
+  const tipX = anchorU * wRatio + reachX;
+  const tipY = anchorV + reachY;
+
+  // 1. Primary bowl / enclosed counter zone in true font-size space
+  const cx = profile.legibilityCenter.u * wRatio;
+  const cy = profile.legibilityCenter.v;
+  const coreRadius = profile.legibilityCenter.radius * 0.56 + flowerSize * 0.82;
+  if (Math.hypot(tipX - cx, tipY - cy) < coreRadius) {
+    return true;
+  }
+
+  // 2. Tall ascender / cap-height spine protection (e.g. 'd', 'b', 'h', 'k', 'l', capitals)
+  const isTall = profile.hasLeftAscender || profile.hasRightAscender || profile.hasTallCenter;
+  if (isTall) {
+    const spineU = profile.hasRightAscender && !profile.hasLeftAscender
+      ? 0.78
+      : profile.hasLeftAscender && !profile.hasRightAscender
+        ? 0.22
+        : 0.50;
+    const sx = spineU * wRatio;
+    const sy = -0.50;
+    const spineClear = 0.14 + flowerSize * 0.78;
+    if (Math.hypot(tipX - sx, tipY - sy) < spineClear) {
+      return true;
+    }
+  }
+
+  // 3. General stroke bounding box intrusion for large flowers
+  const topV = isTall ? -0.68 : -0.46;
+  const pad = Math.max(0.02, flowerSize * 0.42);
+  if (
+    tipX > -pad &&
+    tipX < wRatio + pad &&
+    tipY > topV - pad &&
+    tipY < 0.02 + pad * 0.4
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Push a flower tip smoothly outward from a character's legibility-critical core
+ * (enclosed counters, crossbars, tall ascenders like 'd'/'b'/'h', or 'i'/'j' tittles)
+ * using true font-size proportions so every letter remains unmistakably legible.
  */
 export function ensureFlowerLegibilityClearance(
   char: string,
@@ -180,31 +249,73 @@ export function ensureFlowerLegibilityClearance(
   anchorV: number,
   reachX: number,
   reachY: number,
-  preferDownward = false
+  preferDownward = false,
+  flowerSize = 0.16
 ): { reachX: number; reachY: number } {
   const profile = getLetterAnatomy(char);
-  const tipU = anchorU + reachX * 1.15;
-  const tipV = anchorV + reachY;
-  const dx = tipU - profile.legibilityCenter.u;
-  const dy = tipV - profile.legibilityCenter.v;
-  const dist = Math.hypot(dx, dy);
-  const minClear = profile.legibilityCenter.radius + (profile.hasProtectedCenter ? 0.14 : 0.08);
+  const wRatio = getGlyphWidthRatio(char);
+  let rx = reachX;
+  let ry = reachY;
 
-  if (dist >= minClear) {
-    return { reachX, reachY };
+  const isTall = profile.hasLeftAscender || profile.hasRightAscender || profile.hasTallCenter;
+
+  // Build 1-2 protected exclusion zones in font-size units (bowl/counter + tall spine)
+  const zones: Array<{ x: number; y: number; r: number }> = [
+    {
+      x: profile.legibilityCenter.u * wRatio,
+      y: profile.legibilityCenter.v,
+      r: profile.legibilityCenter.radius * 0.62 + (profile.hasProtectedCenter ? 0.11 : 0.06) + flowerSize * 0.72,
+    },
+  ];
+  if (isTall) {
+    const spineU = profile.hasRightAscender && !profile.hasLeftAscender
+      ? 0.76
+      : profile.hasLeftAscender && !profile.hasRightAscender
+        ? 0.24
+        : 0.50;
+    zones.push({
+      x: spineU * wRatio,
+      y: -0.50,
+      r: 0.15 + flowerSize * 0.68,
+    });
   }
 
-  const pushAngle =
-    dist > 0.02
-      ? Math.atan2(dy, dx)
-      : preferDownward
-        ? Math.PI * 0.52
-        : -Math.PI * 0.5;
-  const pushDist = (minClear - dist) + 0.10;
-  return {
-    reachX: reachX + Math.cos(pushAngle) * pushDist * 0.85,
-    reachY: reachY + Math.sin(pushAngle) * pushDist,
-  };
+  // Two gentle passes resolve both bowl + tall-stem clearance cleanly without over-shooting
+  for (let pass = 0; pass < 2; pass++) {
+    for (const z of zones) {
+      const tipX = anchorU * wRatio + rx;
+      const tipY = anchorV + ry;
+      const dx = tipX - z.x;
+      const dy = tipY - z.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist >= z.r) continue;
+
+      let pushAngle: number;
+      if (preferDownward && dy >= -0.08) {
+        pushAngle = Math.PI * 0.5 + (dx < 0 ? 0.28 : -0.28);
+      } else if (dist > 0.03) {
+        pushAngle = Math.atan2(dy, dx);
+        // If trapped inside the upper half of a tall letter like 'd', favor lifting cleanly above the crown
+        if (isTall && tipY < -0.28 && Math.abs(Math.sin(pushAngle)) < 0.45) {
+          pushAngle = profile.openUpperLeft ? -Math.PI * 0.68 : profile.openUpperRight ? -Math.PI * 0.32 : -Math.PI * 0.5;
+        }
+      } else {
+        pushAngle = preferDownward
+          ? Math.PI * 0.52
+          : profile.openUpperLeft
+            ? -Math.PI * 0.66
+            : profile.openUpperRight
+              ? -Math.PI * 0.34
+              : -Math.PI * 0.5;
+      }
+
+      const pushDist = (z.r - dist) + 0.04;
+      rx += Math.cos(pushAngle) * pushDist;
+      ry += Math.sin(pushAngle) * pushDist;
+    }
+  }
+
+  return { reachX: rx, reachY: ry };
 }
 
 /**
@@ -425,8 +536,40 @@ export function deflectPrevLetterStems(
           ? -Math.PI * 0.62
           : -Math.PI * 0.54;
 
-    const nextReachX = Math.cos(targetAngle) * len * 0.92;
-    const nextReachY = Math.sin(targetAngle) * len * 0.96;
+    let nextReachX = Math.cos(targetAngle) * len * 0.92;
+    let nextReachY = Math.sin(targetAngle) * len * 0.96;
+
+    // Ensure retroactive deflection never swings a flower back onto prevChar's bowl or ascender
+    const cleared = ensureFlowerLegibilityClearance(
+      prevChar,
+      stem.anchor.u,
+      stem.anchor.v,
+      nextReachX,
+      nextReachY,
+      isDownwardStem,
+      stem.flowerSize
+    );
+    nextReachX = cleared.reachX;
+    nextReachY = cleared.reachY;
+    const deflectedLen = Math.hypot(nextReachX, nextReachY);
+    if (deflectedLen > 0.50) {
+      const cap = 0.50 / deflectedLen;
+      nextReachX *= cap;
+      nextReachY *= cap;
+    }
+
+    const overlapsBody =
+      stem.hasFlower &&
+      stem.flowerSize > 0.105 &&
+      isBloomOverlappingLetterBody(
+        prevChar,
+        stem.anchor.u,
+        stem.anchor.v,
+        nextReachX,
+        nextReachY,
+        stem.flowerSize
+      );
+
     const perpX = -nextReachY;
     const perpY = nextReachX;
     const bendSign = stem.id % 2 === 0 ? 1 : -1;
@@ -443,6 +586,7 @@ export function deflectPrevLetterStems(
       ctrl2Y: isDownwardStem
         ? nextReachY * 1.08
         : Math.min(stem.ctrl2Y, nextReachY * 0.78 - perpY * 0.48 * bendSign),
+      layer: overlapsBody ? 'back' : stem.layer,
       swayVel: stem.swayVel - 0.14, // subtle organic recoil away from new letter
     };
   });

@@ -413,7 +413,8 @@ export function PosterStudio({
       const octx = off.getContext('2d');
       if (octx) {
         const preset = presetRef.current;
-        renderPosterPhase(octx, 1080, 0.25, performance.now(), preset, false);
+        const peakPhase = preset.id === 'grow' || preset.id === 'typed' ? 0.5 : 0.25;
+        renderPosterPhase(octx, 1080, peakPhase, performance.now(), preset, false);
         exportCanvas = off;
       }
     }
@@ -853,7 +854,7 @@ export function PosterStudio({
           <div className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
             Palette
           </div>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-2 sm:gap-2">
+          <div className="grid cursor-pointer grid-cols-3 gap-1.5 sm:grid-cols-2 sm:gap-2">
             {PALETTES.map((p, idx) => {
               const active = idx === paletteIndex;
               return (
@@ -874,7 +875,7 @@ export function PosterStudio({
                   }}
                 >
                   <span
-                    className="flex h-11 items-center justify-center rounded-lg"
+                    className="pointer-events-none flex h-11 items-center justify-center rounded-lg"
                     style={{ backgroundColor: p.bg }}
                   >
                     <span

@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { memo, useMemo, useState, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronDown,
@@ -53,7 +53,7 @@ interface LiquidControlsProps {
 
 const QUICK_FONT_COUNT = 6;
 
-export function LiquidControls({
+export const LiquidControls = memo(function LiquidControls({
   mode,
   onModeChange,
   paletteIndex,
@@ -619,7 +619,7 @@ export function LiquidControls({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid cursor-pointer grid-cols-3 gap-1.5">
                   {PALETTES.map((p, idx) => {
                     const active = idx === paletteIndex;
                     return (
@@ -638,7 +638,7 @@ export function LiquidControls({
                         }}
                       >
                         <span
-                          className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
+                          className="pointer-events-none relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full border"
                           style={{
                             backgroundColor: p.bg,
                             borderColor: 'rgba(160,160,160,0.45)',
@@ -653,7 +653,7 @@ export function LiquidControls({
                             style={{ backgroundColor: p.stem }}
                           />
                         </span>
-                        <span className="truncate text-[11px]">{p.name}</span>
+                        <span className="pointer-events-none truncate text-[11px]">{p.name}</span>
                       </button>
                     );
                   })}
@@ -665,8 +665,11 @@ export function LiquidControls({
           {/* Bottom Bar: Desktop minimalist layout + Mobile ergonomic Frosted Glass dock */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="fixed right-3 bottom-3 left-3 z-20 flex flex-col gap-2 sm:right-6 sm:bottom-5 sm:left-6 sm:flex-row sm:items-center sm:justify-between"
-            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+            className="fixed right-3 left-3 z-20 flex flex-col gap-2 transition-[bottom] duration-200 ease-out sm:right-6 sm:bottom-5 sm:left-6 sm:flex-row sm:items-center sm:justify-between"
+            style={{
+              bottom: 'calc(0.75rem + var(--tg-kb-inset, 0px))',
+              paddingBottom: 'env(safe-area-inset-bottom)',
+            }}
           >
             {/* Mobile-only compact touch actions row (hidden on desktop) */}
             <div className="flex items-center justify-between gap-1.5 sm:hidden">
@@ -751,7 +754,7 @@ export function LiquidControls({
               {/* Quick Swatches + Up-Arrow More Themes Trigger */}
               <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial">
                 <div
-                  className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:max-w-[300px] sm:flex-initial sm:gap-1.5"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:max-w-[300px] sm:flex-initial sm:gap-1.5"
                   role="group"
                   aria-label="Color palettes"
                 >
@@ -779,7 +782,7 @@ export function LiquidControls({
                         }}
                       >
                         <span
-                          className="block h-2.5 w-2.5 rounded-full"
+                          className="pointer-events-none block h-2.5 w-2.5 rounded-full"
                           style={{ backgroundColor: p.flower }}
                         />
                       </button>
@@ -865,4 +868,4 @@ export function LiquidControls({
       )}
     </>
   );
-}
+});
