@@ -1,6 +1,6 @@
 {
   "name": "Type Garden",
-  "description": "Interactive botanical typography studio where stems, leaves, and roses grow out of every letter you type.",
+  "description": "Type letters to bloom living vines, leaves, and sculpted flowers in real time. Craft botanical posters, speed type, or export embeds.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -336,7 +336,6 @@ const WILD_SPECIES: ResolvedFlowerVariant[] = [
   'sakura',
   'doodle',
   'doodle-daisy',
-  'doodle-tulip',
   'tulip',
   'poppy',
   'cosmos',
@@ -361,7 +360,7 @@ export function pickFlowerVariant(
  * bloom lushly while long multi-word sentences stay airy, legible, and fast.
  */
 export function computeAdaptiveDensity(baseDensity: number, existingActiveCount: number): number {
-  const lengthAttenuation = clamp(1.06 - existingActiveCount * 0.024, 0.44, 1.0);
+  const lengthAttenuation = clamp(1.07 - existingActiveCount * 0.022, 0.48, 1.0);
   return clamp(baseDensity * lengthAttenuation, 0.35, 1.5);
 }
 
@@ -386,9 +385,9 @@ export function generateStemsForLetter(
   const rng = createRng(seed);
   const pool = anchors.length > 0 ? anchors : fallbackAnchorsForChar(char);
   const effDensity = computeAdaptiveDensity(density, existingActiveCount);
-  // Lush, well-proportioned botanical density (~2–3 stems per letter at density=1.0)
-  const baseRoll = (1.58 + rng() * 1.18) * effDensity;
-  const maxStemsForDensity = isMultiLine ? 2 : density > 1.15 ? 4 : 3;
+  // Crisp, responsive botanical density (~2 stems/letter at 1.0x; 1 airy stem at 0.5x; 3-4 lush stems at 1.5x)
+  const baseRoll = (1.52 + rng() * 1.12) * effDensity;
+  const maxStemsForDensity = isMultiLine ? 2 : density > 1.25 ? 4 : density < 0.72 ? 2 : 3;
   const stemCount = clamp(Math.round(baseRoll), 1, Math.min(maxStemsForDensity, Math.max(1, pool.length)));
   const stems: StemNode[] = [];
   const placedTips: Array<{ u: number; v: number }> = [...neighborFlowerTips];
@@ -411,18 +410,18 @@ export function generateStemsForLetter(
   for (let i = 0; i < stemCount && candidates.length > 0; i++) {
     // Balanced front/back intertwining: ~48% weave in front of letters, ~52% behind
     const isFront = i % 2 === 1 || (i === 0 && rng() < 0.42);
-    const lenScale = clamp(1.02 - existingActiveCount * 0.01, 0.70, 1.0);
+    const lenScale = clamp(1.02 - existingActiveCount * 0.01, 0.72, 1.0);
     // Gentle vertical compaction in multi-line Speed mode so below-baseline loops stay tidy between rows
     const downReachScale = isMultiLine ? 0.68 : 1.0;
 
-    // Balanced 360° botanical placement: ~80% crown above, wrap bottom→up, or frame flanks; ~18% drape gently below
+    // Balanced 360° botanical placement: ~50% crown above, ~24% wrap bottom→up, ~16% frame flanks, ~10% drape gently below
     const canGrowBelow = !constraint.blockLower;
     const isEdgeLetter = prevChar === null || prevChar === ' ';
     const roll = rng();
     const balancedZone = (Math.floor(startId / 100) + i) % 6;
     let curveStyle: StemCurveStyle;
 
-    if (canGrowBelow && ((i === 1 && roll < 0.34) || (balancedZone === 3 && roll < 0.55))) {
+    if (canGrowBelow && ((i === 1 && roll < 0.28) || (balancedZone === 3 && roll < 0.44))) {
       curveStyle = 'under-swag';
     } else if (balancedZone === 0 || (i === 0 && roll < 0.56)) {
       curveStyle = roll < 0.72 ? 'sweeping-arch' : 'bottom-wrap';
@@ -431,7 +430,7 @@ export function generateStemsForLetter(
     } else if (balancedZone === 2 || balancedZone === 4) {
       curveStyle = roll < 0.58 ? 'bottom-wrap' : 'bowl-weave';
     } else {
-      curveStyle = roll < 0.66 ? 'sweeping-arch' : 'side-flourish';
+      curveStyle = roll < 0.68 ? 'sweeping-arch' : 'side-flourish';
     }
 
     // Pick the anchor whose position best fits this stem's spatial zone (bottom, flank, or crown)
@@ -604,8 +603,8 @@ export function generateStemsForLetter(
       reachY = cleared.reachY;
     }
 
-    // Tight, refined stem length cap so no vine ever shoots far off the word (fixing 'i' overhang!)
-    const maxAllowedReach = isLongVine ? 0.54 : isMultiLine ? 0.38 : 0.44;
+    // Tight, refined stem length cap so no vine shoots awkwardly off the word while retaining 1-2 sweeping accents
+    const maxAllowedReach = isLongVine ? 0.51 : isMultiLine ? 0.36 : 0.43;
     const finalDist = Math.hypot(reachX, reachY);
     if (finalDist > maxAllowedReach) {
       const ratio = maxAllowedReach / finalDist;
@@ -619,7 +618,7 @@ export function generateStemsForLetter(
     }
 
     // Keep Bezier control arms compact so curves cradle letters gracefully instead of ballooning out
-    const maxCtrl = maxAllowedReach * 1.18;
+    const maxCtrl = maxAllowedReach * 1.15;
     const c1Dist = Math.hypot(ctrl1X, ctrl1Y);
     if (c1Dist > maxCtrl) {
       const s = maxCtrl / c1Dist;

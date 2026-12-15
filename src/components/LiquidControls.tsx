@@ -52,8 +52,6 @@ interface LiquidControlsProps {
 }
 
 const QUICK_FONT_COUNT = 6;
-const BOTANICAL_FLOWERS = FLOWER_STYLES.filter((f) => f.group === 'botanical');
-const DOODLE_FLOWERS = FLOWER_STYLES.filter((f) => f.group === 'doodle');
 
 export function LiquidControls({
   mode,
@@ -121,14 +119,14 @@ export function LiquidControls({
 
   return (
     <>
-      {/* Top-left Frosted Glass GitHub Profile Pill */}
+      {/* Top-left Frosted Glass GitHub Repository Pill */}
       <a
-        href="https://github.com/AadishY"
+        href="https://github.com/AadishY/TypingGarden"
         target="_blank"
         rel="noopener noreferrer"
-        aria-label="AadishY on GitHub"
+        aria-label="AadishY/TypingGarden on GitHub"
         onClick={(e) => e.stopPropagation()}
-        className="fixed top-3.5 left-3.5 z-30 inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs tracking-[0.04em] liquid-glass liquid-glass-button sm:top-4 sm:left-4 sm:px-3.5"
+        className="fixed top-3 left-3 z-30 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] tracking-[0.04em] liquid-glass liquid-glass-button sm:top-4 sm:left-4 sm:gap-2 sm:px-3.5 sm:py-1.5 sm:text-xs"
         style={glassVars}
       >
         <svg
@@ -143,7 +141,7 @@ export function LiquidControls({
 
       {/* Top-right Frosted Glass Mode Switcher */}
       <div
-        className="fixed top-3.5 right-3.5 z-30 flex items-center gap-0.5 rounded-full border p-1 liquid-glass sm:top-4 sm:right-4"
+        className="fixed top-3 right-3 z-30 flex items-center gap-0.5 rounded-full border p-0.5 liquid-glass sm:top-4 sm:right-4 sm:p-1"
         style={glassVars}
         role="tablist"
         aria-label="Workspace mode"
@@ -162,7 +160,7 @@ export function LiquidControls({
                 setDownloadOpen(false);
                 onModeChange(m.id);
               }}
-              className="relative z-10 cursor-pointer rounded-full px-3.5 py-1.5 text-xs tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4"
+              className="relative z-10 cursor-pointer rounded-full px-2.5 py-1 text-[11px] tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:py-1.5 sm:text-xs"
               style={{
                 color: active ? activeText : glass.textMuted,
               }}
@@ -199,7 +197,7 @@ export function LiquidControls({
                 transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                 onClick={(e) => e.stopPropagation()}
                 aria-label="Garden tuning"
-                className="fixed right-3 bottom-24 z-30 max-h-[72vh] w-[min(368px,calc(100vw-24px))] overflow-y-auto rounded-3xl border p-4.5 liquid-glass sm:right-6 sm:bottom-20 sm:p-5"
+                className="fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-196px)] w-[min(368px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[72vh] sm:p-5"
                 style={glassVars}
               >
                 <div className="mb-3.5 flex items-center justify-between">
@@ -213,7 +211,7 @@ export function LiquidControls({
                     className="liquid-glass-button flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border"
                     style={{
                       borderColor: glass.border,
-                      backgroundColor: glass.surfaceHover,
+                      backgroundColor: 'transparent',
                       color: glass.textMuted,
                     }}
                   >
@@ -221,27 +219,27 @@ export function LiquidControls({
                   </button>
                 </div>
 
-                {/* 13 Flower Collections: Botanical (10) + Doodle Sketch (3) */}
+                {/* Unified 12 Flower Collections (Botanical + Sketch combined) */}
                 <div className="mb-4">
                   <div className="mb-2 flex items-center justify-between">
                     <span
                       className="text-[11px] tracking-[0.06em]"
                       style={{ color: glass.textMuted }}
                     >
-                      Botanical blooms
+                      Flower collection
                     </span>
                     <span
                       className="text-[10.5px]"
                       style={{ color: glass.textMuted }}
                     >
-                      {palette.name}
+                      {FLOWER_STYLES.length} styles · {palette.name}
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
-                    {BOTANICAL_FLOWERS.map((st) => {
+                    {FLOWER_STYLES.map((st) => {
                       const active = settings.flowerStyle === st.id;
                       const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
-                      const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.75)' : 'rgba(10,10,10,0.68)';
+                      const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.86)' : 'rgba(10,10,10,0.78)';
                       return (
                         <button
                           key={st.id}
@@ -251,44 +249,7 @@ export function LiquidControls({
                           className="liquid-glass-button cursor-pointer rounded-xl border px-2 py-1.5 text-left"
                           style={{
                             borderColor: active ? glass.borderStrong : glass.border,
-                            backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
-                            color: active ? activeText : glass.textPrimary,
-                          }}
-                        >
-                          <div className="text-[11px] font-medium truncate">{st.label}</div>
-                          <div
-                            className="mt-0.5 text-[9px] truncate"
-                            style={{ color: active ? activeSub : glass.textMuted }}
-                          >
-                            {st.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div
-                    className="mt-3 mb-1.5 flex items-center justify-between text-[11px] tracking-[0.06em]"
-                    style={{ color: glass.textMuted }}
-                  >
-                    <span>Doodle sketch</span>
-                    <span className="text-[10px] opacity-80">{DOODLE_FLOWERS.length} styles</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {DOODLE_FLOWERS.map((st) => {
-                      const active = settings.flowerStyle === st.id;
-                      const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
-                      const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.75)' : 'rgba(10,10,10,0.68)';
-                      return (
-                        <button
-                          key={st.id}
-                          type="button"
-                          data-active={active ? 'true' : 'false'}
-                          onClick={() => onSettingsChange({ flowerStyle: st.id as FlowerStyle })}
-                          className="liquid-glass-button cursor-pointer rounded-xl border px-2 py-1.5 text-left"
-                          style={{
-                            borderColor: active ? glass.borderStrong : glass.border,
-                            backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                            backgroundColor: active ? glass.surfaceActive : 'transparent',
                             color: active ? activeText : glass.textPrimary,
                           }}
                         >
@@ -368,7 +329,7 @@ export function LiquidControls({
                     {visibleFonts.map((f) => {
                       const active = settings.fontId === f.id;
                       const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
-                      const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.75)' : 'rgba(10,10,10,0.68)';
+                      const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.86)' : 'rgba(10,10,10,0.78)';
                       return (
                         <button
                           key={f.id}
@@ -378,7 +339,7 @@ export function LiquidControls({
                           className="liquid-glass-button cursor-pointer rounded-xl border px-2 py-1.5 text-center"
                           style={{
                             borderColor: active ? glass.borderStrong : glass.border,
-                            backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                            backgroundColor: active ? glass.surfaceActive : 'transparent',
                             color: active ? activeText : glass.textPrimary,
                           }}
                         >
@@ -430,7 +391,7 @@ export function LiquidControls({
                                   ? 'rgba(56,189,248,0.34)'
                                   : 'rgba(155,225,255,0.38)'
                                 : glass.border,
-                            backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                            backgroundColor: active ? glass.surfaceActive : 'transparent',
                             color: active ? activeText : glass.textMuted,
                           }}
                         >
@@ -555,7 +516,7 @@ export function LiquidControls({
                 onClick={(e) => e.stopPropagation()}
                 role="menu"
                 aria-label="Download options"
-                className="fixed right-3 bottom-24 z-30 w-56 rounded-3xl border p-2 liquid-glass sm:right-6 sm:bottom-20"
+                className="fixed right-3 bottom-[118px] z-30 w-56 rounded-3xl border p-2 liquid-glass sm:right-6 sm:bottom-20"
                 style={glassVars}
               >
                 <button
@@ -625,7 +586,7 @@ export function LiquidControls({
                 transition={{ type: 'spring', stiffness: 400, damping: 30 }}
                 onClick={(e) => e.stopPropagation()}
                 aria-label="All color themes"
-                className="fixed right-3 bottom-24 z-30 max-h-[60vh] w-[min(400px,calc(100vw-24px))] overflow-y-auto rounded-3xl border p-4 liquid-glass sm:right-6 sm:bottom-20"
+                className="fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-210px)] w-[min(400px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[60vh]"
                 style={glassVars}
               >
                 <div className="mb-3 flex items-center justify-between">
@@ -647,7 +608,7 @@ export function LiquidControls({
                     className="liquid-glass-button flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border"
                     style={{
                       borderColor: glass.border,
-                      backgroundColor: glass.surfaceHover,
+                      backgroundColor: 'transparent',
                       color: glass.textMuted,
                     }}
                   >
@@ -710,7 +671,7 @@ export function LiquidControls({
                 type="button"
                 onClick={onFocusKeyboard}
                 aria-label="Open keyboard to type"
-                className="liquid-glass-button relative flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs liquid-glass whitespace-nowrap"
+                className="liquid-glass-button relative flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-xs liquid-glass whitespace-nowrap"
                 style={glassVars}
               >
                 <Keyboard className="h-3.5 w-3.5" />
@@ -719,14 +680,14 @@ export function LiquidControls({
 
               {mode === 'type' && (
                 <div
-                  className="relative flex items-center gap-0.5 rounded-full border p-1 liquid-glass"
+                  className="relative flex items-center gap-0.5 rounded-full border p-0.5 liquid-glass"
                   style={glassVars}
                 >
                   <button
                     type="button"
                     aria-label="Cut stems"
                     onClick={onMobileCut}
-                    className="liquid-glass-button flex h-8 w-9 items-center justify-center rounded-full"
+                    className="liquid-glass-button flex h-9 w-9 items-center justify-center rounded-full"
                     style={{ color: glass.textPrimary }}
                   >
                     <Scissors className="h-3.5 w-3.5" />
@@ -735,7 +696,7 @@ export function LiquidControls({
                     type="button"
                     aria-label="Wither last letter"
                     onClick={onMobileWither}
-                    className="liquid-glass-button flex h-8 w-9 items-center justify-center rounded-full"
+                    className="liquid-glass-button flex h-9 w-9 items-center justify-center rounded-full"
                     style={{ color: glass.textPrimary }}
                   >
                     <Delete className="h-3.5 w-3.5" />
@@ -744,7 +705,7 @@ export function LiquidControls({
                     type="button"
                     aria-label="Clear garden"
                     onClick={onMobileClear}
-                    className="liquid-glass-button flex h-8 w-9 items-center justify-center rounded-full"
+                    className="liquid-glass-button flex h-9 w-9 items-center justify-center rounded-full"
                     style={{ color: glass.textPrimary }}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -787,7 +748,7 @@ export function LiquidControls({
               {/* Quick Swatches + Up-Arrow More Themes Trigger */}
               <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-initial">
                 <div
-                  className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:max-w-[300px] sm:flex-initial"
+                  className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:max-w-[300px] sm:flex-initial sm:gap-1.5"
                   role="group"
                   aria-label="Color palettes"
                 >
@@ -806,7 +767,7 @@ export function LiquidControls({
                         aria-pressed={active}
                         title={p.name}
                         onClick={() => onPaletteChange(idx)}
-                        className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 transition-transform duration-150 hover:scale-120 focus-visible:outline-2 focus-visible:outline-offset-2 sm:h-[21px] sm:w-[21px]"
+                        className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 transition-transform duration-150 hover:scale-120 focus-visible:outline-2 focus-visible:outline-offset-2 sm:h-[21px] sm:w-[21px]"
                         style={{
                           backgroundColor: p.bg,
                           border: active ? `2px solid ${ringColor}` : `1px solid ${ringColor}`,
@@ -830,7 +791,7 @@ export function LiquidControls({
                   title="More color themes"
                   data-active={themesOpen || paletteIndex >= 10 ? 'true' : 'false'}
                   onClick={handleToggleThemesClick}
-                  className="liquid-glass-button flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border"
+                  className="liquid-glass-button flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border sm:h-6 sm:w-6"
                   style={{
                     borderColor: themesOpen || paletteIndex >= 10 ? glass.borderStrong : glass.border,
                     backgroundColor:
@@ -863,7 +824,7 @@ export function LiquidControls({
                   aria-label="Tune garden"
                   data-active={tuneOpen ? 'true' : 'false'}
                   onClick={handleToggleTuneClick}
-                  className="liquid-glass-button flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs tracking-[0.04em] whitespace-nowrap shrink-0 sm:px-3"
+                  className="liquid-glass-button flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs tracking-[0.04em] whitespace-nowrap shrink-0 sm:min-h-0"
                   style={{
                     borderColor: tuneOpen ? glass.borderStrong : glass.border,
                     backgroundColor: tuneOpen ? glass.surfaceHover : 'transparent',
@@ -882,7 +843,7 @@ export function LiquidControls({
                     aria-label="Download garden"
                     data-active={downloadOpen ? 'true' : 'false'}
                     onClick={handleToggleDownloadClick}
-                    className="liquid-glass-button flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs tracking-[0.04em] whitespace-nowrap shrink-0 sm:px-3"
+                    className="liquid-glass-button flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs tracking-[0.04em] whitespace-nowrap shrink-0 sm:min-h-0"
                     style={{
                       borderColor: downloadOpen ? glass.borderStrong : glass.border,
                       backgroundColor: downloadOpen ? glass.surfaceHover : 'transparent',

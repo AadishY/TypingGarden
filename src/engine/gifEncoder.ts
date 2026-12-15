@@ -18,6 +18,7 @@ export function buildBotanicalGifPalette(palette: GardenPalette): Uint8Array {
     hexToRgb(palette.vein),
     hexToRgb(palette.line),
     { r: 255, g: 244, b: 214 }, // warm highlight/dewdrop
+    { r: 255, g: 255, b: 255 }, // crisp specular highlight for Sakura/Chrome/Paper
   ];
 
   let idx = 0;
@@ -33,13 +34,14 @@ export function buildBotanicalGifPalette(palette: GardenPalette): Uint8Array {
 
   const pairs: Array<[number, number, number]> = [
     [0, 1, 14], // bg -> text (crisp font anti-aliasing)
-    [0, 2, 16], // bg -> flower (smooth radial bloom glow)
-    [0, 4, 14], // bg -> stem (soft ambient stem aura)
+    [0, 2, 14], // bg -> flower (smooth radial bloom glow)
+    [0, 4, 12], // bg -> stem (soft ambient stem aura)
     [2, 3, 12], // flower -> flowerDeep (petal shading)
     [2, 6, 12], // flower -> line (petal highlights & veins)
+    [2, 8, 8],  // flower -> specular white highlight (Sakura/Lotus silk sheen)
     [4, 5, 10], // stem -> vein (leaf shading)
     [4, 6, 10], // stem -> line (sap vein highlights)
-    [0, 6, 12], // bg -> line (pollen & glow)
+    [0, 6, 10], // bg -> line (pollen & glow)
     [1, 2, 8],  // text -> flower
     [3, 0, 8],  // flowerDeep -> bg
   ];

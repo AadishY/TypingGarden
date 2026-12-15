@@ -22,8 +22,8 @@ export interface StandaloneHtmlOptions {
 /**
  * Builds a clean, zero-chrome, single-file embeddable HTML widget of the user's current
  * Type Garden composition: exact text, flowers, climbing vines, mixed ambient glow, and
- * mouse interactivity (cursor light, breeze attraction, click-to-summon butterfly, double-click
- * petite bloom) with NO sidebar, controls, or typing input so it drops straight into any website.
+ * smooth mouse interactivity (cursor ambient light orb, stem breeze attraction, shimmer spores)
+ * with NO sidebar, NO writing inputs, and NO below text so it drops straight into any website.
  */
 export function buildStandaloneHtml(
   paletteIndexOrOptions: number | StandaloneHtmlOptions = 0,
@@ -73,9 +73,9 @@ export function buildStandaloneHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${safeTitle} — Type Garden Embed</title>
 <!--
-  Type Garden Embed
-  Drop this file into an <iframe> or paste the #tg-embed container + <script>
-  straight into your hero section. Pure canvas + ambient glow + mouse interaction.
+  Type Garden Embed — Pure Text + Flowers + Glow + Mouse Interaction
+  Zero UI chrome, zero text inputs. Embed directly via <iframe src="..."> or drop
+  the #tg-embed markup + <script> straight into your landing hero.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -135,7 +135,7 @@ export function buildStandaloneHtml(
 (() => {
   const CFG = ${configJson};
   const PAL = CFG.palette;
-  const WILD = ['rose', 'sakura', 'doodle', 'doodle-daisy', 'doodle-tulip', 'tulip', 'poppy', 'cosmos', 'peony', 'camellia', 'lotus', 'dahlia'];
+  const WILD = ['rose', 'sakura', 'doodle', 'doodle-daisy', 'tulip', 'poppy', 'cosmos', 'peony', 'camellia', 'lotus', 'dahlia'];
 
   const wrap = document.getElementById('tg-embed');
   const cv = document.getElementById('garden');
@@ -216,7 +216,7 @@ export function buildStandaloneHtml(
   }
 
   let W = 800, H = 500, DPR = Math.min(2, window.devicePixelRatio || 1), fontSize = 128;
-  let letters = [], stamped = [], motes = [], butterflies = [], perches = [];
+  let letters = [], motes = [], perches = [];
   let pointer = null, smoothPtr = null, startAt = performance.now();
   const anchorCache = new Map();
 
@@ -248,23 +248,23 @@ export function buildStandaloneHtml(
     letters = [];
     const chars = CFG.text.split('');
     let sid = 1;
-    const vineScale = CFG.vinesEnabled ? clamp(0.58 + CFG.vineLength * 0.42, 0.66, 1.52) : 0.78;
+    const vineScale = CFG.vinesEnabled ? clamp(0.56 + CFG.vineLength * 0.40, 0.64, 1.38) : 0.78;
     const nonSpaceCount = chars.filter((c) => c !== ' ').length;
-    const effDensity = CFG.density * clamp(1.06 - nonSpaceCount * 0.022, 0.52, 1.05);
+    const effDensity = CFG.density * clamp(1.06 - nonSpaceCount * 0.022, 0.50, 1.04);
 
     chars.forEach((ch, idx) => {
       const stems = [];
       if (ch !== ' ') {
         const r = rng(hash(ch + ':' + idx + ':' + CFG.text));
         const anchors = getAnchors(ch);
-        const count = clamp(Math.round((2.0 + r() * 1.4) * effDensity), 1, 4);
+        const count = clamp(Math.round((1.55 + r() * 1.15) * effDensity), 1, 3);
         for (let i = 0; i < count; i++) {
-          const modeRoll = (idx + i) % 4;
+          const modeRoll = (idx + i) % 5;
           let a = anchors[Math.floor(r() * anchors.length)];
           if (modeRoll === 0 || modeRoll === 1) {
             const lower = anchors.filter((pt) => pt.v > -0.25);
             if (lower.length) a = lower[Math.floor(r() * lower.length)];
-          } else if (modeRoll === 2) {
+          } else if (modeRoll === 2 || modeRoll === 4) {
             const upper = anchors.filter((pt) => pt.v < -0.45);
             if (upper.length) a = upper[Math.floor(r() * upper.length)];
           }
@@ -272,37 +272,37 @@ export function buildStandaloneHtml(
           let rx, ry, c1x, c1y, c2x, c2y;
           if (modeRoll === 0) {
             // Bottom-wrap climbing vine
-            const h = 0.62 + r() * 0.38;
-            rx = -side * (0.22 + r() * 0.34);
+            const h = 0.34 + r() * 0.22;
+            rx = -side * (0.20 + r() * 0.20);
             ry = -h;
-            c1x = side * (0.56 + r() * 0.28);
-            c1y = 0.24 + r() * 0.18;
-            c2x = -side * (0.44 + r() * 0.26);
+            c1x = side * (0.44 + r() * 0.16);
+            c1y = 0.16 + r() * 0.10;
+            c2x = -side * (0.38 + r() * 0.16);
             c2y = -h * 0.58;
-          } else if (modeRoll === 1) {
-            // Under-baseline hanging bloom
-            rx = side * (0.28 + r() * 0.42);
-            ry = 0.28 + r() * 0.32;
-            c1x = -side * (0.26 + r() * 0.20);
-            c1y = ry * 1.28;
-            c2x = rx * 1.08;
-            c2y = ry * 1.1;
-          } else if (modeRoll === 2) {
-            // Sweeping upper arch
-            rx = side * (0.24 + r() * 0.44);
-            ry = -(0.46 + r() * 0.44);
-            c1x = rx * 0.2 - side * (0.26 + r() * 0.22);
-            c1y = ry * 0.42;
-            c2x = rx * 0.85 + side * (0.24 + r() * 0.2);
-            c2y = ry * 0.92;
-          } else {
+          } else if (modeRoll === 1 && r() < 0.55) {
+            // Gentle under-baseline hanging bloom
+            rx = side * (0.20 + r() * 0.22);
+            ry = 0.20 + r() * 0.18;
+            c1x = -side * (0.20 + r() * 0.14);
+            c1y = ry * 1.24;
+            c2x = rx * 1.12;
+            c2y = ry * 1.08;
+          } else if (modeRoll === 3) {
             // Lateral side flourish
-            rx = side * (0.52 + r() * 0.36);
-            ry = (r() - 0.52) * 0.42;
-            c1x = rx * 0.36;
-            c1y = ry * 0.3 + (r() < 0.5 ? -0.34 : 0.34);
-            c2x = rx * 0.74;
-            c2y = ry * 0.7 - (r() < 0.5 ? -0.28 : 0.28);
+            rx = side * (0.30 + r() * 0.16);
+            ry = (r() - 0.58) * 0.26;
+            c1x = rx * 0.32;
+            c1y = ry * 0.28 + (r() < 0.5 ? -0.24 : 0.24);
+            c2x = rx * 0.78;
+            c2y = ry * 0.74 - (r() < 0.5 ? -0.22 : 0.22);
+          } else {
+            // Sweeping upper arch crowning letters
+            rx = side * (0.20 + r() * 0.24);
+            ry = -(0.32 + r() * 0.20);
+            c1x = rx * 0.22 - side * (0.22 + r() * 0.16);
+            c1y = ry * 0.44;
+            c2x = rx * 0.84 + side * (0.20 + r() * 0.16);
+            c2y = ry * 0.90;
           }
           const variant = CFG.flowerStyle === 'wildflower' ? WILD[sid % WILD.length] : CFG.flowerStyle;
           stems.push({
@@ -313,15 +313,17 @@ export function buildStandaloneHtml(
             c1x: c1x * vineScale, c1y: c1y * vineScale,
             c2x: c2x * vineScale, c2y: c2y * vineScale,
             delay: idx * 62 + i * 95,
-            dur: 760 + r() * 340,
-            flowerSize: 0.145 + r() * 0.085,
+            dur: 740 + r() * 300,
+            flowerSize: 0.145 + r() * 0.075,
             rot: r() * Math.PI * 2,
             phase: r() * Math.PI * 2,
             seed: Math.floor(r() * 99999),
             variant,
+            hasTendril: r() < 0.72,
+            tendrilSide: r() < 0.5 ? -1 : 1,
             leaves: [
-              { t: 0.34, side: 1, sz: 0.13 + r() * 0.05 },
-              { t: 0.64, side: -1, sz: 0.11 + r() * 0.045 }
+              { t: 0.34, side: 1, sz: 0.12 + r() * 0.045 },
+              { t: 0.64, side: -1, sz: 0.10 + r() * 0.04 }
             ]
           });
         }
@@ -357,145 +359,217 @@ export function buildStandaloneHtml(
   }
 
   function drawFlower(r, variant, seed) {
-    if (CFG.glow > 0.04) drawGlow(0, 0, r * 2.2, PAL.flower, (isLight ? 0.14 : 0.28) * CFG.glow);
+    if (CFG.glow > 0.04) drawGlow(0, 0, r * 2.3, PAL.flower, (isLight ? 0.14 : 0.30) * CFG.glow);
     const rr = rng(seed);
-    const lw = Math.max(1.0, r * 0.064);
+    const lw = Math.max(0.95, r * 0.052);
 
     if (variant === 'sakura') {
+      const petalSilk = mixHex(PAL.flower, '#FFF5F8', isLight ? 0.24 : 0.40);
+      const eyeDeep = mixHex(PAL.flowerDeep, '#9F1239', 0.32);
+      const antherGold = mixHex('#FBBF24', PAL.line, 0.32);
       for (let i = 0; i < 5; i++) {
-        ctx.save(); ctx.rotate((i / 5) * Math.PI * 2);
+        ctx.save(); ctx.rotate((i / 5) * Math.PI * 2 + (rr() - 0.5) * 0.06);
         ctx.beginPath(); ctx.moveTo(0, 0);
         ctx.bezierCurveTo(r * 0.26, -r * 0.44, r * 0.88, -r * 0.54, r * 1.02, -r * 0.12);
         ctx.lineTo(r * 0.84, 0);
         ctx.lineTo(r * 1.02, r * 0.12);
         ctx.bezierCurveTo(r * 0.88, r * 0.54, r * 0.26, r * 0.44, 0, 0);
         ctx.closePath();
-        ctx.fillStyle = mixHex(PAL.flower, '#FFF5F8', 0.34); ctx.fill();
+        ctx.fillStyle = i % 2 === 0 ? petalSilk : mixHex(petalSilk, PAL.flower, 0.38); ctx.fill();
+        ctx.fillStyle = rgba(eyeDeep, 0.38);
+        ctx.beginPath(); ctx.ellipse(r * 0.24, 0, r * 0.22, r * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = rgba(PAL.line, 0.84); ctx.lineWidth = lw * 0.88; ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = eyeDeep; ctx.beginPath(); ctx.arc(0, 0, r * 0.15, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = rgba(PAL.line, 0.85); ctx.lineWidth = Math.max(0.6, r * 0.022);
+      for (let k = 0; k < 12; k++) {
+        const ka = (k / 12) * Math.PI * 2, kr = r * (0.28 + (k % 2) * 0.06);
+        const kx = Math.cos(ka) * kr, ky = Math.sin(ka) * kr;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(kx, ky); ctx.stroke();
+        ctx.fillStyle = antherGold;
+        ctx.beginPath(); ctx.arc(kx, ky, Math.max(1.0, r * 0.036), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = PAL.line; ctx.beginPath(); ctx.arc(0, 0, Math.max(1.1, r * 0.055), 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (variant === 'tulip') {
+      const h = r * 1.36, w = r * 0.96, silkHi = mixHex(PAL.flower, PAL.line, 0.30);
+      ctx.save(); ctx.rotate(Math.PI * 0.5);
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(0, h * 0.44);
+        ctx.bezierCurveTo(s * w * 0.42, h * 0.10, s * w * 0.64, -h * 0.66, s * w * 0.24, -h);
+        ctx.bezierCurveTo(s * w * 0.04, -h * 0.80, -s * w * 0.08, -h * 0.24, 0, h * 0.44);
+        ctx.closePath();
+        ctx.fillStyle = mixHex(PAL.flowerDeep, PAL.flower, 0.34); ctx.fill();
+        ctx.strokeStyle = rgba(PAL.line, 0.78); ctx.lineWidth = lw * 0.86; ctx.stroke();
+      }
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(0, h * 0.48);
+        ctx.bezierCurveTo(s * w * 1.12, h * 0.34, s * w * 1.18, -h * 0.52, s * w * 0.50, -h * 0.92);
+        ctx.bezierCurveTo(s * w * 0.22, -h * 0.68, s * w * 0.04, -h * 0.18, 0, h * 0.48);
+        ctx.closePath();
+        ctx.fillStyle = s === -1 ? PAL.flower : silkHi; ctx.fill();
+        ctx.strokeStyle = rgba(PAL.line, 0.88); ctx.lineWidth = lw; ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(0, h * 0.52);
+      ctx.bezierCurveTo(-w * 0.72, h * 0.28, -w * 0.60, -h * 0.56, 0, -h * 0.86);
+      ctx.bezierCurveTo(w * 0.60, -h * 0.56, w * 0.72, h * 0.28, 0, h * 0.52);
+      ctx.closePath(); ctx.fillStyle = PAL.flower; ctx.fill();
+      ctx.strokeStyle = PAL.line; ctx.lineWidth = lw; ctx.stroke();
+      ctx.fillStyle = PAL.stem;
+      ctx.beginPath(); ctx.moveTo(-w * 0.36, h * 0.38); ctx.quadraticCurveTo(0, h * 0.70, w * 0.36, h * 0.38); ctx.quadraticCurveTo(0, h * 0.48, -w * 0.36, h * 0.38); ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    if (variant === 'poppy') {
+      const blotch = mixHex(PAL.flowerDeep, '#140C10', 0.50);
+      for (let i = 0; i < 5; i++) {
+        ctx.save(); ctx.rotate((i / 5) * Math.PI * 2 + (rr() - 0.5) * 0.14);
+        const pw = r * 0.76;
+        ctx.beginPath(); ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(r * 0.24, -pw * 0.78, r * 0.74, -pw, r * 0.96, -pw * 0.38);
+        ctx.quadraticCurveTo(r * 1.05, 0, r * 0.96, pw * 0.38);
+        ctx.bezierCurveTo(r * 0.74, pw, r * 0.24, pw * 0.78, 0, 0);
+        ctx.closePath();
+        ctx.fillStyle = PAL.flower; ctx.fill();
+        ctx.fillStyle = rgba(blotch, 0.48);
+        ctx.beginPath(); ctx.ellipse(r * 0.26, 0, r * 0.18, pw * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = rgba(PAL.line, 0.82); ctx.lineWidth = lw * 0.9; ctx.stroke();
+        ctx.restore();
+      }
+      for (let s = 0; s < 12; s++) {
+        const sa = (s / 12) * Math.PI * 2, sr = r * 0.30;
+        ctx.fillStyle = PAL.line; ctx.beginPath(); ctx.arc(Math.cos(sa) * sr, Math.sin(sa) * sr, Math.max(0.9, r * 0.034), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = PAL.stem; ctx.beginPath(); ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = PAL.line; ctx.lineWidth = lw * 0.75; ctx.stroke();
+      return;
+    }
+
+    if (variant === 'lotus') {
+      const porcelain = mixHex(PAL.flower, PAL.line, 0.38);
+      const goldPod = mixHex('#F5C84B', PAL.line, 0.32);
+      [[8, 1.12, 0.42, 0, PAL.flower], [8, 0.86, 0.40, Math.PI / 8, porcelain], [6, 0.60, 0.38, 0.22, mixHex(PAL.flower, '#FFFFFF', 0.45)]].forEach(([cnt, sc, pwF, rot, fill]) => {
+        for (let i = 0; i < cnt; i++) {
+          const pr = r * sc, pw = pr * pwF;
+          ctx.save(); ctx.rotate((i / cnt) * Math.PI * 2 + rot);
+          ctx.beginPath(); ctx.moveTo(0, 0);
+          ctx.bezierCurveTo(pr * 0.24, -pw * 0.96, pr * 0.74, -pw * 0.80, pr * 1.04, 0);
+          ctx.bezierCurveTo(pr * 0.74, pw * 0.80, pr * 0.24, pw * 0.96, 0, 0);
+          ctx.closePath();
+          ctx.fillStyle = fill; ctx.fill();
+          ctx.strokeStyle = rgba(PAL.line, 0.86); ctx.lineWidth = lw * 0.82; ctx.stroke();
+          ctx.restore();
+        }
+      });
+      ctx.fillStyle = goldPod; ctx.beginPath(); ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = PAL.flowerDeep; ctx.lineWidth = lw * 0.7; ctx.stroke();
+      return;
+    }
+
+    if (variant === 'dahlia') {
+      const midTint = mixHex(PAL.flower, PAL.line, 0.22), innerTint = mixHex(PAL.flower, PAL.line, 0.40);
+      [[15, 1.08, 0.24, 0, PAL.flower], [12, 0.82, 0.26, Math.PI / 12, midTint], [9, 0.56, 0.29, 0.28, innerTint]].forEach(([cnt, sc, pwF, rot, fill]) => {
+        for (let i = 0; i < cnt; i++) {
+          const pr = r * sc, pw = pr * pwF;
+          ctx.save(); ctx.rotate((i / cnt) * Math.PI * 2 + rot);
+          ctx.beginPath(); ctx.moveTo(0, 0);
+          ctx.bezierCurveTo(pr * 0.30, -pw * 0.44, pr * 0.80, -pw * 1.15, pr, 0);
+          ctx.bezierCurveTo(pr * 0.80, pw * 1.15, pr * 0.30, pw * 0.44, 0, 0);
+          ctx.closePath();
+          ctx.fillStyle = fill; ctx.fill();
+          ctx.strokeStyle = rgba(PAL.line, 0.78); ctx.lineWidth = lw * 0.72; ctx.stroke();
+          ctx.restore();
+        }
+      });
+      ctx.fillStyle = PAL.flowerDeep; ctx.beginPath(); ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (variant === 'cosmos' || variant === 'doodle-daisy') {
+      const petals = variant === 'doodle-daisy' ? 10 : 8;
+      const pwF = variant === 'doodle-daisy' ? 0.26 : 0.33;
+      for (let i = 0; i < petals; i++) {
+        const pr = r * (0.92 + rr() * 0.14), pw = pr * pwF;
+        ctx.save(); ctx.rotate((i / petals) * Math.PI * 2 + (rr() - 0.5) * 0.14);
+        ctx.beginPath(); ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(pr * 0.32, -pw * 0.90, pr * 0.86, -pw * 0.96, pr, 0);
+        ctx.bezierCurveTo(pr * 0.86, pw * 0.96, pr * 0.32, pw * 0.90, 0, 0);
+        ctx.closePath();
+        ctx.fillStyle = i % 2 === 0 ? PAL.flower : mixHex(PAL.flower, PAL.line, 0.14); ctx.fill();
         ctx.strokeStyle = PAL.line; ctx.lineWidth = lw * 0.85; ctx.stroke();
         ctx.restore();
       }
-      ctx.fillStyle = PAL.flowerDeep; ctx.beginPath(); ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2); ctx.fill();
-      for (let k = 0; k < 10; k++) {
-        const ka = (k / 10) * Math.PI * 2, kr = r * 0.30;
-        ctx.fillStyle = PAL.line;
-        ctx.beginPath(); ctx.arc(Math.cos(ka) * kr, Math.sin(ka) * kr, Math.max(1.0, r * 0.045), 0, Math.PI * 2); ctx.fill();
-      }
+      ctx.fillStyle = PAL.flowerDeep; ctx.beginPath(); ctx.arc(0, 0, r * 0.26, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = PAL.line; ctx.lineWidth = lw; ctx.stroke();
       return;
     }
 
     if (variant === 'doodle') {
-      ctx.beginPath();
-      for (let i = 0; i <= 48; i++) {
-        const th = (i / 48) * Math.PI * 2;
-        const rad = r * (0.78 + 0.24 * Math.abs(Math.sin(th * 3)) + 0.05 * Math.sin(th * 3 + seed));
-        if (i === 0) ctx.moveTo(Math.cos(th) * rad, Math.sin(th) * rad);
-        else ctx.lineTo(Math.cos(th) * rad, Math.sin(th) * rad);
+      const cnt = 5 + (seed % 2);
+      for (let i = 0; i < cnt; i++) {
+        ctx.save(); ctx.rotate((i / cnt) * Math.PI * 2 + (rr() - 0.5) * 0.22);
+        const pr = r * (0.86 + rr() * 0.20), pw = pr * 0.62;
+        ctx.beginPath(); ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(pr * 0.34, -pw * 0.85, pr * 0.98, -pw * 0.72, pr, 0);
+        ctx.bezierCurveTo(pr * 0.92, pw * 0.78, pr * 0.34, pw * 0.82, 0, 0);
+        ctx.closePath();
+        ctx.fillStyle = PAL.flower; ctx.fill();
+        ctx.strokeStyle = PAL.line; ctx.lineWidth = lw * 0.9; ctx.stroke();
+        ctx.restore();
       }
-      ctx.closePath();
-      ctx.fillStyle = PAL.flower; ctx.fill();
       ctx.strokeStyle = PAL.line; ctx.lineWidth = lw; ctx.lineCap = 'round';
       ctx.beginPath();
-      for (let i = 0; i <= 32; i++) {
-        const f = i / 32, th = f * 2.5 * Math.PI * 2, sr = r * 0.52 * f;
+      for (let i = 0; i <= 28; i++) {
+        const f = i / 28, th = f * 2.2 * Math.PI * 2, sr = r * 0.38 * f;
         if (i === 0) ctx.moveTo(0, 0); else ctx.lineTo(Math.cos(th) * sr, Math.sin(th) * sr);
       }
       ctx.stroke();
       return;
     }
 
-    if (variant === 'tulip' || variant === 'doodle-tulip') {
-      for (let s = -1; s <= 1; s++) {
-        ctx.save(); ctx.rotate(s * 0.34);
-        ctx.beginPath(); ctx.moveTo(0, r * 0.38);
-        ctx.bezierCurveTo(-r * 0.52, -r * 0.14, -r * 0.40, -r * 0.96, 0, -r * 1.06);
-        ctx.bezierCurveTo(r * 0.40, -r * 0.96, r * 0.52, -r * 0.14, 0, r * 0.38);
-        ctx.fillStyle = s === 0 ? PAL.flower : mixHex(PAL.flower, PAL.flowerDeep, 0.24);
-        ctx.fill(); ctx.strokeStyle = PAL.line; ctx.lineWidth = lw; ctx.stroke();
-        ctx.restore();
-      }
+    if (variant === 'peony' || variant === 'camellia') {
+      const blush = mixHex(PAL.flower, PAL.line, 0.30);
+      [[7, 1.04, 0, PAL.flower], [7, 0.76, 0.42, blush], [6, 0.48, 0.20, PAL.flowerDeep]].forEach(([cnt, sc, rot, fill]) => {
+        for (let i = 0; i < cnt; i++) {
+          const pr = r * sc;
+          ctx.save(); ctx.rotate((i / cnt) * Math.PI * 2 + rot);
+          ctx.beginPath(); ctx.moveTo(0, 0);
+          ctx.bezierCurveTo(pr * 0.40, -pr * 0.60, pr * 1.04, -pr * 0.48, pr, 0);
+          ctx.bezierCurveTo(pr * 1.04, pr * 0.48, pr * 0.40, pr * 0.60, 0, 0);
+          ctx.closePath();
+          ctx.fillStyle = fill; ctx.fill();
+          ctx.strokeStyle = rgba(PAL.line, 0.84); ctx.lineWidth = lw * 0.86; ctx.stroke();
+          ctx.restore();
+        }
+      });
+      ctx.fillStyle = mixHex('#F5C84B', PAL.line, 0.35);
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.16, 0, Math.PI * 2); ctx.fill();
       return;
     }
 
-    if (variant === 'cosmos' || variant === 'doodle-daisy') {
-      const petals = variant === 'doodle-daisy' ? 10 : 8;
-      for (let i = 0; i < petals; i++) {
-        ctx.save(); ctx.rotate((i / petals) * Math.PI * 2);
-        ctx.beginPath(); ctx.moveTo(0, 0);
-        ctx.bezierCurveTo(r * 0.38, -r * 0.28, r * 0.95, -r * 0.24, r * 1.05, 0);
-        ctx.bezierCurveTo(r * 0.95, r * 0.24, r * 0.38, r * 0.28, 0, 0);
-        ctx.fillStyle = PAL.flower; ctx.fill();
-        ctx.strokeStyle = PAL.line; ctx.lineWidth = lw * 0.85; ctx.stroke();
-        ctx.restore();
-      }
-      ctx.fillStyle = PAL.line; ctx.beginPath(); ctx.arc(0, 0, r * 0.24, 0, Math.PI * 2); ctx.fill();
-      return;
-    }
-
-    const count = variant === 'peony' ? 8 : variant === 'dahlia' ? 12 : variant === 'lotus' ? 7 : variant === 'camellia' ? 7 : 6;
-    for (let i = 0; i < count; i++) {
-      ctx.save(); ctx.rotate((i / count) * Math.PI * 2 + (rr() - 0.5) * 0.08);
+    // Sculpted Rose
+    for (let i = 0; i < 6; i++) {
+      ctx.save(); ctx.rotate((i / 6) * Math.PI * 2 + (rr() - 0.5) * 0.12);
       ctx.beginPath(); ctx.moveTo(0, 0);
-      const pw = variant === 'dahlia' ? 0.28 : 0.58;
-      ctx.bezierCurveTo(r * 0.42, -r * pw, r * 1.04, -r * pw * 0.84, r, 0);
-      ctx.bezierCurveTo(r * 1.04, r * pw * 0.84, r * 0.42, r * pw, 0, 0);
-      ctx.fillStyle = i % 2 === 0 ? PAL.flower : mixHex(PAL.flower, PAL.flowerDeep, 0.16);
+      ctx.bezierCurveTo(r * 0.44, -r * 0.60, r * 1.05, -r * 0.50, r, 0);
+      ctx.bezierCurveTo(r * 1.05, r * 0.50, r * 0.44, r * 0.60, 0, 0);
+      ctx.fillStyle = i % 2 === 0 ? PAL.flower : mixHex(PAL.flower, PAL.flowerDeep, 0.18);
       ctx.fill();
-      ctx.strokeStyle = PAL.line; ctx.lineWidth = lw * 0.92; ctx.stroke();
+      ctx.strokeStyle = rgba(PAL.line, 0.86); ctx.lineWidth = lw * 0.9; ctx.stroke();
       ctx.restore();
     }
+    ctx.fillStyle = rgba(PAL.flowerDeep, 0.26);
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.38, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath();
-    for (let i = 0; i <= 30; i++) {
-      const f = i / 30, th = f * 2.3 * Math.PI * 2, sr = r * 0.42 * f;
+    for (let i = 0; i <= 32; i++) {
+      const f = i / 32, th = f * 2.4 * Math.PI * 2, sr = r * 0.44 * f;
       if (i === 0) ctx.moveTo(0, 0); else ctx.lineTo(Math.cos(th) * sr, Math.sin(th) * sr);
     }
     ctx.strokeStyle = PAL.line; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.stroke();
-  }
-
-  function drawButterfly(b) {
-    const flapF = 0.2 + Math.abs(Math.cos(b.flap)) * 0.8;
-    const flapH = 0.22 + Math.abs(Math.cos(b.flap - 0.35)) * 0.78;
-    const s = b.size;
-    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.angle);
-    if (CFG.glow > 0.05) drawGlow(0, 0, s * 2.1, b.tint, 0.26 * CFG.glow);
-    for (const side of [-1, 1]) {
-      // Hindwing
-      ctx.save(); ctx.scale(1, side * flapH);
-      ctx.beginPath(); ctx.moveTo(-s * 0.06, 0);
-      ctx.bezierCurveTo(-s * 0.34, -s * 0.74, -s * 0.96, -s * 0.56, -s * 0.92, -s * 0.22);
-      ctx.bezierCurveTo(-s * 1.15, -s * 0.16, -s * 0.72, -s * 0.04, -s * 0.36, 0);
-      ctx.closePath();
-      ctx.fillStyle = mixHex(b.tint, PAL.flower, 0.25); ctx.fill();
-      ctx.strokeStyle = PAL.line; ctx.lineWidth = 0.8; ctx.stroke();
-      ctx.restore();
-      // Forewing
-      ctx.save(); ctx.scale(1, side * flapF);
-      ctx.beginPath(); ctx.moveTo(0, 0);
-      ctx.bezierCurveTo(s * 0.32, -s * 0.98, s * 1.24, -s * 0.88, s * 1.05, -s * 0.2);
-      ctx.bezierCurveTo(s * 0.72, -s * 0.04, s * 0.28, 0, 0, 0);
-      ctx.closePath();
-      ctx.fillStyle = b.tint; ctx.fill();
-      ctx.strokeStyle = PAL.line; ctx.lineWidth = 0.9; ctx.stroke();
-      ctx.restore();
-    }
-    ctx.strokeStyle = PAL.text; ctx.lineWidth = Math.max(1.2, s * 0.085); ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-s * 0.42, 0); ctx.lineTo(s * 0.44, 0); ctx.stroke();
-    ctx.restore();
-  }
-
-  function spawnButterfly(cx, cy) {
-    if (!perches.length) return;
-    let best = perches[0], bestD = 1e9;
-    perches.forEach((p) => { const d = Math.hypot(p.x - cx, p.y - cy); if (d < bestD) { bestD = d; best = p; } });
-    const left = cx < W * 0.5;
-    butterflies = butterflies.slice(-4);
-    butterflies.push({
-      x: left ? -40 : W + 40, y: clamp(cy, 70, H - 70),
-      vx: left ? 2.4 : -2.4, vy: -0.4,
-      tx: best.x, ty: best.y - best.r * 0.3,
-      state: 'arrive', stateAt: performance.now(),
-      flap: Math.random() * 6, size: clamp(fontSize * 0.125, 12, 20),
-      tint: Math.random() < 0.5 ? PAL.line : PAL.flower, angle: left ? 0 : Math.PI
-    });
   }
 
   function resize() {
@@ -520,7 +594,8 @@ export function buildStandaloneHtml(
 
     ctx.clearRect(0, 0, W, H);
     if (smoothPtr && CFG.glow > 0.04) {
-      drawGlow(smoothPtr.x, smoothPtr.y, Math.max(140, fontSize * 1.85), PAL.line, (isLight ? 0.12 : 0.2) * CFG.glow);
+      drawGlow(smoothPtr.x, smoothPtr.y, Math.max(170, fontSize * 2.2), PAL.flower, (isLight ? 0.09 : 0.14) * CFG.glow);
+      drawGlow(smoothPtr.x, smoothPtr.y, Math.max(120, fontSize * 1.55), PAL.line, (isLight ? 0.13 : 0.22) * CFG.glow);
     }
 
     const backS = [], frontS = [], backF = [], frontF = [];
@@ -539,9 +614,9 @@ export function buildStandaloneHtml(
         if (smoothPtr) {
           const tx = bx + s.rx * fontSize, ty = by + s.ry * fontSize;
           const dx = smoothPtr.x - tx, dy = smoothPtr.y - ty, d = Math.hypot(dx, dy);
-          const rad = Math.max(220, fontSize * 2.4);
+          const rad = Math.max(240, fontSize * 2.6);
           if (d < rad && d > 1) {
-            const pull = Math.pow(1 - d / rad, 1.75) * fontSize * 0.16;
+            const pull = Math.pow(1 - d / rad, 1.72) * fontSize * 0.18;
             swX += (dx / d) * pull; swY += (dy / d) * pull * 0.72;
           }
         }
@@ -568,13 +643,30 @@ export function buildStandaloneHtml(
     });
 
     const paintStem = ({ s, p0, p1, p2, p3, grow }) => {
-      const steps = 20;
+      const steps = 22;
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const pt = bez(p0, p1, p2, p3, grow * (i / steps));
         if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
       }
       ctx.strokeStyle = PAL.stem; ctx.lineWidth = Math.max(2.0, fontSize * 0.017); ctx.lineCap = 'round'; ctx.stroke();
+      if (CFG.vinesEnabled && s.hasTendril && grow > 0.56) {
+        const tp = bez(p0, p1, p2, p3, 0.52), tt = bezTan(p0, p1, p2, p3, 0.52);
+        const prog = clamp((grow - 0.52) / 0.34, 0, 1);
+        const sz = fontSize * 0.12;
+        ctx.save(); ctx.translate(tp.x, tp.y); ctx.rotate(Math.atan2(tt.y, tt.x) + s.tendrilSide * 0.72);
+        ctx.beginPath();
+        for (let k = 0; k <= Math.floor(20 * prog); k++) {
+          const f = k / 20;
+          const cs = clamp((f - 0.34) / 0.66, 0, 1);
+          const sr = sz * 0.32 * (1 - cs * 0.68) * cs;
+          const th = cs * cs * 2.1 * Math.PI * 2 * s.tendrilSide;
+          const x = f * sz * 1.2 + (cs > 0 ? Math.cos(th) * sr : 0);
+          const y = Math.sin(f * Math.PI) * sz * 0.2 * s.tendrilSide + (cs > 0 ? Math.sin(th) * sr : 0);
+          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = rgba(PAL.stem, 0.88); ctx.lineWidth = Math.max(1.1, fontSize * 0.009); ctx.stroke(); ctx.restore();
+      }
       s.leaves.forEach((lf) => {
         if (grow < lf.t + 0.05) return;
         const pt = bez(p0, p1, p2, p3, lf.t), tan = bezTan(p0, p1, p2, p3, lf.t);
@@ -583,7 +675,12 @@ export function buildStandaloneHtml(
         ctx.beginPath(); ctx.moveTo(0, 0);
         ctx.quadraticCurveTo(len * 0.5, -len * 0.36, len, 0);
         ctx.quadraticCurveTo(len * 0.5, len * 0.36, 0, 0);
-        ctx.fillStyle = PAL.stem; ctx.fill(); ctx.restore();
+        ctx.fillStyle = PAL.stem; ctx.fill();
+        if (CFG.vinesEnabled) {
+          ctx.beginPath(); ctx.moveTo(len * 0.08, 0); ctx.lineTo(len * 0.86, 0);
+          ctx.strokeStyle = rgba(PAL.vein, 0.72); ctx.lineWidth = Math.max(0.7, len * 0.045); ctx.stroke();
+        }
+        ctx.restore();
       });
     };
     const paintFl = (fl) => {
@@ -633,16 +730,8 @@ export function buildStandaloneHtml(
 
     frontS.forEach(paintStem); frontF.forEach(paintFl);
 
-    // Double-click petite blooms
-    stamped.forEach((sf) => {
-      const p = clamp((now - sf.at) / 440, 0, 1);
-      const rad = sf.r * easeFluidBloom(p) * (1 + Math.sin(now * 0.002 + sf.seed) * 0.03);
-      ctx.save(); ctx.translate(sf.x, sf.y); ctx.rotate(sf.rot + (1 - p) * -0.4);
-      drawFlower(rad, sf.variant, sf.seed); ctx.restore();
-    });
-
     // Floating bokeh pollen
-    if (perches.length && CFG.glow > 0.08 && now - lastMote > 220 && motes.length < 22) {
+    if (perches.length && CFG.glow > 0.08 && now - lastMote > 220 && motes.length < 24) {
       lastMote = now;
       const pk = perches[Math.floor(Math.random() * perches.length)];
       motes.push({
@@ -660,55 +749,23 @@ export function buildStandaloneHtml(
       ctx.fillStyle = rgba(m.c, a); ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 0.8, 0, Math.PI * 2); ctx.fill();
       return m.life < m.max;
     });
-
-    // Butterflies
-    butterflies = butterflies.filter((b) => {
-      if (b.state === 'arrive') {
-        const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy);
-        if (d < 10) { b.state = 'perch'; b.stateAt = now; }
-        else {
-          const sp = clamp(d * 0.045, 1.2, 3.8);
-          b.vx += ((dx / d) * sp - b.vx) * 0.1; b.vy += ((dy / d) * sp - b.vy) * 0.1;
-          b.x += b.vx; b.y += b.vy; b.angle = Math.atan2(b.vy, b.vx);
-        }
-        b.flap += dt * 20;
-      } else if (b.state === 'perch') {
-        b.flap += dt * 3.6;
-        if (now - b.stateAt > 6200) { b.state = 'leave'; b.tx = b.x < W * 0.5 ? -80 : W + 80; b.ty = -60; }
-      } else {
-        const dx = b.tx - b.x, dy = b.ty - b.y, d = Math.hypot(dx, dy) || 1;
-        b.vx += ((dx / d) * 4.2 - b.vx) * 0.08; b.vy += ((dy / d) * 4.2 - b.vy) * 0.08;
-        b.x += b.vx; b.y += b.vy; b.angle = Math.atan2(b.vy, b.vx); b.flap += dt * 22;
-        if (b.x < -90 || b.x > W + 90 || b.y < -90) return false;
-      }
-      drawButterfly(b);
-      return true;
-    });
+    void dt;
   }
 
-  let clickTimer = 0;
   wrap.addEventListener('pointermove', (e) => {
     const r = wrap.getBoundingClientRect();
-    pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (pointer && CFG.glow > 0.06 && motes.length < 28 && Math.hypot(x - pointer.x, y - pointer.y) > 12 && Math.random() < 0.28) {
+      motes.push({
+        x: x + (Math.random() - 0.5) * 14, y: y + (Math.random() - 0.5) * 14,
+        vx: (x - pointer.x) * 0.025, vy: -0.22 - Math.random() * 0.3,
+        r: 1.1 + Math.random() * 1.2, ph: Math.random() * 6, life: 0, max: 60 + Math.random() * 40,
+        c: Math.random() < 0.55 ? PAL.line : PAL.flower
+      });
+    }
+    pointer = { x, y };
   });
   wrap.addEventListener('pointerleave', () => { pointer = null; });
-  wrap.addEventListener('click', (e) => {
-    const r = wrap.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
-    clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => spawnButterfly(x, y), 220);
-  });
-  wrap.addEventListener('dblclick', (e) => {
-    clearTimeout(clickTimer);
-    const r = wrap.getBoundingClientRect();
-    const variant = CFG.flowerStyle === 'wildflower' ? WILD[stamped.length % WILD.length] : CFG.flowerStyle;
-    stamped.push({
-      x: e.clientX - r.left, y: e.clientY - r.top,
-      at: performance.now(), r: clamp(fontSize * 0.13, 11, 22),
-      rot: Math.random() * 6.28, seed: Math.floor(Math.random() * 99999), variant
-    });
-    if (stamped.length > 24) stamped = stamped.slice(-24);
-  });
 
   window.addEventListener('resize', resize);
   const init = () => { resize(); buildGarden(); startAt = performance.now(); };

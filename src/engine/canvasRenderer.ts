@@ -78,9 +78,9 @@ function easeFluidBloom(t: number): number {
   const c = clamp(t, 0, 1);
   if (c <= 0) return 0;
   if (c >= 1) return 1;
-  // Spring-pop with silky 1.13x overshoot then damped settle to 1.0
-  const quint = 1 - Math.pow(1 - c, 4.4);
-  const pop = Math.sin(c * Math.PI * 1.15) * 0.145 * Math.pow(1 - c, 0.72);
+  // Multi-harmonic elastic bloom unfurl: silky rise, airy 1.15x open flare, and cushioned settle
+  const quint = 1 - Math.pow(1 - c, 4.6);
+  const pop = Math.sin(c * Math.PI * 1.18) * 0.15 * Math.pow(1 - c, 0.78);
   return Math.max(0, quint + pop);
 }
 
@@ -191,12 +191,12 @@ export function computeStemGeometry(
     }
     liveRawBloom = clamp((growth - 0.72) / 0.28, 0, 1);
   } else {
-    // Choreographed 2-stage bloom: vine grows round & curvy FIRST, then flower pops open at the tip
+    // Choreographed 3-stage bloom: sinuous vine extends first, leaves pop mid-climb, petals unfurl in a lush flare
     const elapsed = now - letter.createdAt - stem.growDelay;
-    const vineDur = Math.max(280, stem.growDuration * 0.88);
+    const vineDur = Math.max(290, stem.growDuration * 0.86);
     growth = easeOutQuart(clamp(elapsed / vineDur, 0, 1));
-    const bloomStart = vineDur * 0.78;
-    liveRawBloom = clamp((elapsed - bloomStart) / 410, 0, 1);
+    const bloomStart = vineDur * 0.74;
+    liveRawBloom = clamp((elapsed - bloomStart) / 440, 0, 1);
 
     if (letter.status === 'withering') {
       witherProgress = clamp((now - letter.witherAt) / WITHER_DURATION_MS, 0, 1);
@@ -398,8 +398,8 @@ function drawTaperedStemSegment(
 ): Vec2 | null {
   if (tEnd <= tStart + 0.012) return null;
   const steps = compact
-    ? Math.max(8, Math.round(14 * (tEnd - tStart)))
-    : Math.max(12, Math.round(22 * (tEnd - tStart)));
+    ? Math.max(11, Math.round(18 * (tEnd - tStart)))
+    : Math.max(15, Math.round(25 * (tEnd - tStart)));
   const leftPts: Vec2[] = [];
   const rightPts: Vec2[] = [];
   const centerPts: Vec2[] = [];
@@ -869,6 +869,12 @@ function drawRoseFlower(
   ctx.ellipse(0, radius * 0.14 * curl, radius * 0.62 * curl, radius * 0.44 * curl, 0.18, 0, Math.PI * 2);
   ctx.fill();
 
+  // Luminous upper silk crest rim highlight along sculpted outer scalloped lobes
+  ctx.fillStyle = rgba(mixHex(col.flower, '#FFFFFF', 0.44), 0.22 * (1 - witherProgress * 0.7));
+  ctx.beginPath();
+  ctx.ellipse(-radius * 0.20 * curl, -radius * 0.46 * curl, radius * 0.38 * curl, radius * 0.16 * curl, -0.24, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.fillStyle = rgba(col.flowerDeep, 0.24);
   ctx.beginPath();
   ctx.arc(0, -radius * 0.04 * curl, radius * 0.34 * curl, 0, Math.PI * 2);
@@ -966,9 +972,8 @@ function drawPeonyFlower(
 
   const layers = [
     { count: 6, scale: 1.08, width: 0.68, fill: col.flower, shadow: col.flowerDeep, rot: 0 },
-    { count: 7, scale: 0.86, width: 0.64, fill: blushLight, shadow: col.flower, rot: 0.44 },
-    { count: 7, scale: 0.64, width: 0.58, fill: col.flower, shadow: col.flowerDeep, rot: 0.22 },
-    { count: 6, scale: 0.44, width: 0.52, fill: blushSoft, shadow: col.flowerDeep, rot: 0.68 },
+    { count: 6, scale: 0.80, width: 0.62, fill: blushLight, shadow: col.flower, rot: 0.48 },
+    { count: 5, scale: 0.52, width: 0.56, fill: blushSoft, shadow: col.flowerDeep, rot: 0.24 },
   ];
 
   const lineW = Math.max(0.85, radius * 0.045);
@@ -993,13 +998,15 @@ function drawPeonyFlower(
       ctx.fillStyle = layer.fill;
       ctx.fill();
 
-      // Rich cup shadow at the base of each ruffled petal
-      ctx.fillStyle = rgba(layer.shadow, 0.34);
-      ctx.beginPath();
-      ctx.ellipse(pr * 0.28, 0, pr * 0.28, pw * 0.38, 0, 0, Math.PI * 2);
-      ctx.fill();
+      if (l <= 1) {
+        // Rich cup shadow at the base of outer & middle ruffled petals
+        ctx.fillStyle = rgba(layer.shadow, 0.34);
+        ctx.beginPath();
+        ctx.ellipse(pr * 0.28, 0, pr * 0.28, pw * 0.38, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-      if (l <= 1 && radius > 12) {
+      if (l === 0 && radius > 12) {
         drawPetalVeins(ctx, pr * 0.86, 0.22, rgba(col.line, 0.28), Math.max(0.5, radius * 0.018));
       }
 
@@ -1210,12 +1217,14 @@ function drawCamelliaFlower(
     drawSoftGlow(ctx, radius * (2.2 + effectiveGlow * 0.6), col.flower, (isLightBg ? 0.16 : 0.38) * effectiveGlow);
   }
 
-  const lineW = Math.max(1.0, radius * 0.052);
+  const lineW = Math.max(0.95, radius * 0.048);
+  const silkBlush = mixHex(col.flower, '#FFF5F7', isLightBg ? 0.22 : 0.36);
+  const goldHeart = mixHex('#F5C84B', col.line, 0.34);
   const tiers = [
-    { count: 7, scale: 1.02, offset: 0, fill: col.flower },
-    { count: 7, scale: 0.76, offset: Math.PI / 7, fill: col.flower },
-    { count: 6, scale: 0.50, offset: 0.22, fill: col.flowerDeep },
-    { count: 5, scale: 0.28, offset: 0.55, fill: col.flower },
+    { count: 7, scale: 1.04, offset: 0, fill: col.flower, cup: col.flowerDeep },
+    { count: 7, scale: 0.78, offset: Math.PI / 7, fill: mixHex(col.flower, silkBlush, 0.48), cup: col.flowerDeep },
+    { count: 6, scale: 0.52, offset: 0.24, fill: silkBlush, cup: col.flower },
+    { count: 5, scale: 0.30, offset: 0.58, fill: mixHex(col.flowerDeep, col.flower, 0.42), cup: col.flowerDeep },
   ];
 
   for (let t = 0; t < tiers.length; t++) {
@@ -1235,19 +1244,35 @@ function drawCamelliaFlower(
       ctx.closePath();
       ctx.fillStyle = tier.fill;
       ctx.fill();
+
+      // Soft porcelain throat shadow
+      ctx.fillStyle = rgba(tier.cup, 0.28);
+      ctx.beginPath();
+      ctx.ellipse(pr * 0.28, 0, pr * 0.24, pr * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       if (t <= 1) {
         drawPetalVeins(ctx, pr * 0.92, 0.18, rgba(col.line, 0.24), Math.max(0.55, radius * 0.02));
       }
-      ctx.strokeStyle = col.line;
+      ctx.strokeStyle = rgba(col.line, 0.84 - t * 0.08);
       ctx.lineWidth = lineW * (1 - t * 0.12);
       ctx.stroke();
       ctx.restore();
     }
   }
 
+  // Warm golden camellia stamen rosette heart
+  ctx.fillStyle = rgba(goldHeart, 0.86);
+  for (let k = 0; k < 8; k++) {
+    const ka = (k / 8) * Math.PI * 2;
+    const kr = radius * 0.12 * curl;
+    ctx.beginPath();
+    ctx.arc(Math.cos(ka) * kr, Math.sin(ka) * kr, Math.max(0.95, radius * 0.036), 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.fillStyle = col.line;
   ctx.beginPath();
-  ctx.arc(0, 0, radius * 0.09 * curl, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius * 0.075 * curl, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -1867,88 +1892,6 @@ function drawDoodleDaisyFlower(
   ctx.stroke();
 }
 
-/**
- * Line Tulip (Doodle): editorial continuous-ink sketchbook tulip cup with
- * 3 sweeping loose flared petals, airy offset ink contour lines, and playful hatch strokes.
- */
-function drawDoodleTulipFlower(
-  ctx: CanvasRenderingContext2D,
-  radius: number,
-  petalSeed: number,
-  palette: GardenPalette,
-  glowAmount: number,
-  isLightBg: boolean,
-  witherProgress = 0
-): void {
-  const rng = createRng(petalSeed);
-  const col = getEffectiveFlowerColors(palette, witherProgress);
-  const curl = 1 - witherProgress * 0.32;
-  const effectiveGlow = glowAmount * col.glowScale;
-
-  if (effectiveGlow > 0.02) {
-    drawSoftGlow(ctx, radius * (2.25 + effectiveGlow * 0.55), col.flower, (isLightBg ? 0.15 : 0.38) * effectiveGlow);
-  }
-
-  const h = radius * 1.24 * curl;
-  const w = radius * 0.88 * curl * (1 - witherProgress * 0.18);
-  const lineW = Math.max(1.0, radius * 0.054);
-
-  ctx.save();
-  ctx.rotate(Math.PI * 0.5 + (rng() - 0.5) * 0.18);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Soft ink-wash filled silhouette (3 overlapping playful lobes)
-  for (const side of [-1, 1, 0]) {
-    ctx.beginPath();
-    if (side === 0) {
-      ctx.moveTo(0, h * 0.48);
-      ctx.bezierCurveTo(-w * 0.62, h * 0.22, -w * 0.52, -h * 0.58, 0, -h * 0.94);
-      ctx.bezierCurveTo(w * 0.52, -h * 0.58, w * 0.62, h * 0.22, 0, h * 0.48);
-    } else {
-      ctx.moveTo(0, h * 0.46);
-      ctx.bezierCurveTo(side * w * 1.05, h * 0.34, side * w * 1.16, -h * 0.38, side * w * 0.64, -h * 0.86);
-      ctx.bezierCurveTo(side * w * 0.26, -h * 0.56, side * w * 0.12, -h * 0.14, 0, h * 0.46);
-    }
-    ctx.closePath();
-    ctx.fillStyle = side === 0 ? col.flower : mixHex(col.flower, col.flowerDeep, 0.22);
-    ctx.fill();
-  }
-
-  // Expressive continuous ink contour swooping around all 3 doodle tulip crests
-  ctx.strokeStyle = col.line;
-  ctx.lineWidth = lineW;
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.18, h * 0.50);
-  ctx.bezierCurveTo(-w * 1.12, h * 0.34, -w * 1.16, -h * 0.46, -w * 0.64, -h * 0.90);
-  ctx.quadraticCurveTo(-w * 0.30, -h * 0.52, -w * 0.18, -h * 0.42);
-  ctx.quadraticCurveTo(-w * 0.32, -h * 0.72, 0, -h * 0.98);
-  ctx.quadraticCurveTo(w * 0.32, -h * 0.72, w * 0.18, -h * 0.42);
-  ctx.quadraticCurveTo(w * 0.30, -h * 0.52, w * 0.64, -h * 0.90);
-  ctx.bezierCurveTo(w * 1.16, -h * 0.46, w * 1.12, h * 0.34, w * 0.18, h * 0.50);
-  ctx.stroke();
-
-  // Playful sketchy inner flicks & loose echo stroke
-  ctx.strokeStyle = rgba(col.line, 0.74);
-  ctx.lineWidth = Math.max(0.7, lineW * 0.68);
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.34, h * 0.26);
-  ctx.quadraticCurveTo(-w * 0.62, -h * 0.18, -w * 0.46, -h * 0.58);
-  ctx.moveTo(w * 0.34, h * 0.26);
-  ctx.quadraticCurveTo(w * 0.62, -h * 0.18, w * 0.46, -h * 0.58);
-  ctx.moveTo(0, h * 0.32);
-  ctx.lineTo(0, -h * 0.48);
-  ctx.stroke();
-
-  // Tiny doodle loop at the calyx base
-  ctx.beginPath();
-  ctx.arc(0, h * 0.46, w * 0.16, 0, Math.PI * 1.65);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-
 
 /**
  * Silk Poppy (Botanical): 4–5 lush crinkled translucent silk petals with undulating
@@ -2525,16 +2468,22 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     ctx.clearRect(0, 0, width, height);
   }
 
-  // Interactive cursor ambient light orb (or Reach preset orbiting light)
+  // Interactive cursor ambient light orb (dual-layer chromatic bloom glow)
   const activeLight = posterMotion?.lightPos ?? pointer;
   if (activeLight && settings.glow > 0.02) {
     ctx.save();
     ctx.translate(activeLight.x, activeLight.y);
     drawSoftGlow(
       ctx,
-      Math.max(130, fontSize * 1.7),
+      Math.max(160, fontSize * 2.1),
+      palette.flower,
+      (isLightBg ? 0.09 : 0.14) * settings.glow
+    );
+    drawSoftGlow(
+      ctx,
+      Math.max(115, fontSize * 1.45),
       palette.line,
-      (isLightBg ? 0.14 : 0.18) * settings.glow
+      (isLightBg ? 0.13 : 0.20) * settings.glow
     );
     if (posterMotion?.preset === 'reach') {
       ctx.beginPath();
@@ -2778,24 +2727,33 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     ctx.translate(fl.tip.x, fl.tip.y + witherDropY);
     ctx.rotate(fl.angle + witherTwist);
 
-    // Crisp luminous pop-bloom halo + micro pollen burst dots right as flower pops open
-    if (fl.bloomProgress > 0.04 && fl.bloomProgress < 0.78 && fl.witherProgress < 0.02 && !posterMotion) {
-      const popP = (fl.bloomProgress - 0.04) / 0.74;
+    // Crisp luminous twin pop-bloom halo + micro pollen burst dots right as flower opens
+    if (fl.bloomProgress > 0.04 && fl.bloomProgress < 0.84 && fl.witherProgress < 0.02 && !posterMotion) {
+      const popP = (fl.bloomProgress - 0.04) / 0.80;
       const popFade = (1 - popP) * (1 - popP);
-      const ringR = r * (0.82 + easeOutQuart(popP) * 1.25);
+      const ringR = r * (0.78 + easeOutQuart(popP) * 1.32);
       ctx.beginPath();
       ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(palette.line, popFade * (isLightBg ? 0.36 : 0.52));
-      ctx.lineWidth = Math.max(0.85, popFade * 1.9);
+      ctx.strokeStyle = rgba(palette.line, popFade * (isLightBg ? 0.38 : 0.56));
+      ctx.lineWidth = Math.max(0.9, popFade * 2.0);
       ctx.stroke();
 
-      // 5 radiating golden micro-pollen burst droplets
-      ctx.fillStyle = rgba(palette.line, popFade * 0.78);
-      for (let pd = 0; pd < 5; pd++) {
-        const pa = (pd / 5) * Math.PI * 2 + fl.id * 0.8;
-        const pDist = ringR * (0.95 + (pd % 2) * 0.22);
+      if (popP < 0.65) {
+        const innerFade = (1 - popP / 0.65) * (1 - popP / 0.65);
         ctx.beginPath();
-        ctx.arc(Math.cos(pa) * pDist, Math.sin(pa) * pDist, Math.max(0.9, popFade * 2.2), 0, Math.PI * 2);
+        ctx.arc(0, 0, r * (0.52 + easeOutCubic(popP / 0.65) * 0.92), 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(palette.flower, innerFade * (isLightBg ? 0.26 : 0.42));
+        ctx.lineWidth = Math.max(0.7, innerFade * 1.4);
+        ctx.stroke();
+      }
+
+      // 6 radiating golden micro-pollen burst droplets
+      ctx.fillStyle = rgba(palette.line, popFade * 0.82);
+      for (let pd = 0; pd < 6; pd++) {
+        const pa = (pd / 6) * Math.PI * 2 + fl.id * 0.8;
+        const pDist = ringR * (0.94 + (pd % 2) * 0.22);
+        ctx.beginPath();
+        ctx.arc(Math.cos(pa) * pDist, Math.sin(pa) * pDist, Math.max(0.95, popFade * 2.25), 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -2818,9 +2776,6 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         break;
       case 'doodle-daisy':
         drawDoodleDaisyFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
-        break;
-      case 'doodle-tulip':
-        drawDoodleTulipFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
         break;
       case 'tulip':
         drawTulipFlower(ctx, r, fl.petalSeed, palette, glowBoost, isLightBg, fl.witherProgress);
@@ -3227,6 +3182,185 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
   }
 }
 
+function buildFlowerSVGGroup(
+  variant: StemNode['flowerVariant'],
+  r: number,
+  palette: GardenPalette,
+  glowAmount: number,
+  isLightBg: boolean
+): string {
+  const parts: string[] = [];
+  const sw = Math.max(0.9, r * 0.048).toFixed(2);
+  if (glowAmount > 0.04) {
+    parts.push(`<circle r="${(r * 2.25).toFixed(1)}" fill="url(#tgGlow)"/>`);
+  }
+
+  if (variant === 'sakura') {
+    const petalSilk = mixHex(palette.flower, '#FFF5F8', isLightBg ? 0.24 : 0.40);
+    const eyeDeep = mixHex(palette.flowerDeep, '#9F1239', 0.32);
+    const antherGold = mixHex('#FBBF24', palette.line, 0.32);
+    for (let i = 0; i < 5; i++) {
+      const deg = (i / 5) * 360;
+      const fill = i % 2 === 0 ? petalSilk : mixHex(petalSilk, palette.flower, 0.38);
+      parts.push(
+        `<path transform="rotate(${deg.toFixed(1)})" d="M0,0 C${(r * 0.26).toFixed(1)},${(-r * 0.42).toFixed(1)} ${(r * 0.88).toFixed(1)},${(-r * 0.54).toFixed(1)} ${(r * 1.02).toFixed(1)},${(-r * 0.12).toFixed(1)} L${(r * 0.84).toFixed(1)},0 L${(r * 1.02).toFixed(1)},${(r * 0.12).toFixed(1)} C${(r * 0.88).toFixed(1)},${(r * 0.54).toFixed(1)} ${(r * 0.26).toFixed(1)},${(r * 0.42).toFixed(1)} 0,0 Z" fill="${fill}" stroke="${palette.line}" stroke-width="${sw}"/>`
+      );
+    }
+    parts.push(`<circle r="${(r * 0.16).toFixed(1)}" fill="${eyeDeep}"/>`);
+    for (let k = 0; k < 12; k++) {
+      const ka = (k / 12) * Math.PI * 2;
+      const kr = r * (0.28 + (k % 2) * 0.06);
+      const kx = (Math.cos(ka) * kr).toFixed(1);
+      const ky = (Math.sin(ka) * kr).toFixed(1);
+      parts.push(`<line x1="0" y1="0" x2="${kx}" y2="${ky}" stroke="${palette.line}" stroke-width="${Math.max(0.6, r * 0.022).toFixed(2)}"/>`);
+      parts.push(`<circle cx="${kx}" cy="${ky}" r="${Math.max(1.0, r * 0.036).toFixed(2)}" fill="${antherGold}"/>`);
+    }
+    parts.push(`<circle r="${Math.max(1.2, r * 0.055).toFixed(2)}" fill="${palette.line}"/>`);
+    return parts.join('');
+  }
+
+  if (variant === 'tulip') {
+    const h = r * 1.32;
+    const w = r * 0.94;
+    const silkHi = mixHex(palette.flower, palette.line, 0.30);
+    parts.push(`<g transform="rotate(90)">`);
+    for (const s of [-1, 1]) {
+      parts.push(
+        `<path d="M0,${(h * 0.44).toFixed(1)} C${(s * w * 0.42).toFixed(1)},${(h * 0.10).toFixed(1)} ${(s * w * 0.64).toFixed(1)},${(-h * 0.66).toFixed(1)} ${(s * w * 0.24).toFixed(1)},${(-h * 1.00).toFixed(1)} C${(s * w * 0.04).toFixed(1)},${(-h * 0.80).toFixed(1)} ${(-s * w * 0.08).toFixed(1)},${(-h * 0.24).toFixed(1)} 0,${(h * 0.44).toFixed(1)} Z" fill="${mixHex(palette.flowerDeep, palette.flower, 0.34)}" stroke="${palette.line}" stroke-width="${sw}"/>`
+      );
+    }
+    for (const s of [-1, 1]) {
+      parts.push(
+        `<path d="M0,${(h * 0.48).toFixed(1)} C${(s * w * 1.12).toFixed(1)},${(h * 0.34).toFixed(1)} ${(s * w * 1.18).toFixed(1)},${(-h * 0.52).toFixed(1)} ${(s * w * 0.50).toFixed(1)},${(-h * 0.92).toFixed(1)} C${(s * w * 0.22).toFixed(1)},${(-h * 0.68).toFixed(1)} ${(s * w * 0.04).toFixed(1)},${(-h * 0.18).toFixed(1)} 0,${(h * 0.48).toFixed(1)} Z" fill="${s === -1 ? palette.flower : silkHi}" stroke="${palette.line}" stroke-width="${sw}"/>`
+      );
+    }
+    parts.push(
+      `<path d="M0,${(h * 0.52).toFixed(1)} C${(-w * 0.72).toFixed(1)},${(h * 0.28).toFixed(1)} ${(-w * 0.60).toFixed(1)},${(-h * 0.56).toFixed(1)} 0,${(-h * 0.86).toFixed(1)} C${(w * 0.60).toFixed(1)},${(-h * 0.56).toFixed(1)} ${(w * 0.72).toFixed(1)},${(h * 0.28).toFixed(1)} 0,${(h * 0.52).toFixed(1)} Z" fill="${palette.flower}" stroke="${palette.line}" stroke-width="${sw}"/>`
+    );
+    parts.push(
+      `<path d="M${(-w * 0.36).toFixed(1)},${(h * 0.38).toFixed(1)} Q${(-w * 0.16).toFixed(1)},${(h * 0.60).toFixed(1)} 0,${(h * 0.65).toFixed(1)} Q${(w * 0.16).toFixed(1)},${(h * 0.60).toFixed(1)} ${(w * 0.36).toFixed(1)},${(h * 0.38).toFixed(1)} Q0,${(h * 0.48).toFixed(1)} ${(-w * 0.36).toFixed(1)},${(h * 0.38).toFixed(1)} Z" fill="${palette.stem}"/>`
+    );
+    parts.push(`</g>`);
+    return parts.join('');
+  }
+
+  if (variant === 'cosmos' || variant === 'doodle-daisy') {
+    const count = variant === 'doodle-daisy' ? 10 : 8;
+    const pwFactor = variant === 'doodle-daisy' ? 0.26 : 0.32;
+    for (let i = 0; i < count; i++) {
+      const deg = (i / count) * 360;
+      const pw = r * pwFactor;
+      const fill = i % 2 === 0 ? palette.flower : mixHex(palette.flower, palette.line, 0.14);
+      parts.push(
+        `<path transform="rotate(${deg.toFixed(1)})" d="M0,0 C${(r * 0.30).toFixed(1)},${(-pw * 0.85).toFixed(1)} ${(r * 0.86).toFixed(1)},${(-pw * 0.96).toFixed(1)} ${r.toFixed(1)},0 C${(r * 0.86).toFixed(1)},${(pw * 0.96).toFixed(1)} ${(r * 0.30).toFixed(1)},${(pw * 0.85).toFixed(1)} 0,0 Z" fill="${fill}" stroke="${palette.line}" stroke-width="${sw}"/>`
+      );
+    }
+    parts.push(`<circle r="${(r * 0.27).toFixed(1)}" fill="${palette.flowerDeep}" stroke="${palette.line}" stroke-width="${sw}"/>`);
+    return parts.join('');
+  }
+
+  if (variant === 'dahlia') {
+    const midTint = mixHex(palette.flower, palette.line, 0.22);
+    const innerTint = mixHex(palette.flower, palette.line, 0.40);
+    const tiers = [
+      { count: 14, len: 1.08, pw: 0.24, rot: 0, fill: palette.flower },
+      { count: 12, len: 0.82, pw: 0.26, rot: 15, fill: midTint },
+      { count: 9, len: 0.54, pw: 0.29, rot: 30, fill: innerTint },
+    ];
+    for (const tier of tiers) {
+      for (let i = 0; i < tier.count; i++) {
+        const deg = (i / tier.count) * 360 + tier.rot;
+        const pr = r * tier.len;
+        const pw = pr * tier.pw;
+        parts.push(
+          `<path transform="rotate(${deg.toFixed(1)})" d="M0,0 C${(pr * 0.32).toFixed(1)},${(-pw * 0.55).toFixed(1)} ${(pr * 0.82).toFixed(1)},${(-pw * 1.1).toFixed(1)} ${pr.toFixed(1)},0 C${(pr * 0.82).toFixed(1)},${(pw * 1.1).toFixed(1)} ${(pr * 0.32).toFixed(1)},${(pw * 0.55).toFixed(1)} 0,0 Z" fill="${tier.fill}" stroke="${palette.line}" stroke-width="${Math.max(0.7, r * 0.036).toFixed(2)}"/>`
+        );
+      }
+    }
+    parts.push(`<circle r="${(r * 0.18).toFixed(1)}" fill="${palette.flowerDeep}" stroke="${palette.line}" stroke-width="${sw}"/>`);
+    return parts.join('');
+  }
+
+  if (variant === 'lotus') {
+    const petalPorcelain = mixHex(palette.flower, palette.line, 0.36);
+    const goldPod = mixHex('#F5C84B', palette.line, 0.32);
+    for (const [count, len, pw, rot, fill] of [
+      [8, 1.12, 0.42, 0, palette.flower],
+      [8, 0.86, 0.40, 22.5, petalPorcelain],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        const deg = (i / count) * 360 + rot;
+        const pr = r * len;
+        const pwid = pr * pw;
+        parts.push(
+          `<path transform="rotate(${deg.toFixed(1)})" d="M0,0 C${(pr * 0.24).toFixed(1)},${(-pwid * 0.96).toFixed(1)} ${(pr * 0.74).toFixed(1)},${(-pwid * 0.80).toFixed(1)} ${(pr * 1.04).toFixed(1)},0 C${(pr * 0.74).toFixed(1)},${(pwid * 0.80).toFixed(1)} ${(pr * 0.24).toFixed(1)},${(pwid * 0.96).toFixed(1)} 0,0 Z" fill="${fill}" stroke="${palette.line}" stroke-width="${sw}"/>`
+        );
+      }
+    }
+    parts.push(`<circle r="${(r * 0.18).toFixed(1)}" fill="${goldPod}" stroke="${palette.flowerDeep}" stroke-width="${sw}"/>`);
+    return parts.join('');
+  }
+
+  if (variant === 'poppy') {
+    const blotch = mixHex(palette.flowerDeep, '#140C10', 0.5);
+    for (let i = 0; i < 5; i++) {
+      const deg = (i / 5) * 360;
+      const pw = r * 0.76;
+      parts.push(
+        `<g transform="rotate(${deg.toFixed(1)})">` +
+          `<path d="M0,0 C${(r * 0.24).toFixed(1)},${(-pw * 0.78).toFixed(1)} ${(r * 0.76).toFixed(1)},${(-pw * 1.0).toFixed(1)} ${(r * 0.98).toFixed(1)},0 C${(r * 0.76).toFixed(1)},${(pw * 1.0).toFixed(1)} ${(r * 0.24).toFixed(1)},${(pw * 0.78).toFixed(1)} 0,0 Z" fill="${palette.flower}" stroke="${palette.line}" stroke-width="${sw}"/>` +
+          `<ellipse cx="${(r * 0.26).toFixed(1)}" cy="0" rx="${(r * 0.18).toFixed(1)}" ry="${(pw * 0.26).toFixed(1)}" fill="${blotch}" opacity="0.48"/>` +
+        `</g>`
+      );
+    }
+    parts.push(`<circle r="${(r * 0.17).toFixed(1)}" fill="${palette.stem}" stroke="${palette.line}" stroke-width="${sw}"/>`);
+    return parts.join('');
+  }
+
+  if (variant === 'camellia' || variant === 'peony') {
+    const blush = mixHex(palette.flower, palette.line, 0.30);
+    for (const [count, sc, rot, fill] of [
+      [7, 1.02, 0, palette.flower],
+      [7, 0.74, 25, blush],
+      [6, 0.46, 12, palette.flowerDeep],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        const deg = (i / count) * 360 + rot;
+        const pr = r * sc;
+        parts.push(
+          `<path transform="rotate(${deg.toFixed(1)})" d="M0,0 C${(pr * 0.40).toFixed(1)},${(-pr * 0.58).toFixed(1)} ${(pr * 1.02).toFixed(1)},${(-pr * 0.48).toFixed(1)} ${pr.toFixed(1)},0 C${(pr * 1.02).toFixed(1)},${(pr * 0.48).toFixed(1)} ${(pr * 0.40).toFixed(1)},${(pr * 0.58).toFixed(1)} 0,0 Z" fill="${fill}" stroke="${palette.line}" stroke-width="${sw}"/>`
+        );
+      }
+    }
+    parts.push(`<circle r="${(r * 0.14).toFixed(1)}" fill="${palette.line}"/>`);
+    return parts.join('');
+  }
+
+  // Rose & Ink Rose ('doodle')
+  for (let i = 0; i < 6; i++) {
+    const pd = (i / 6) * 360;
+    parts.push(
+      `<path transform="rotate(${pd.toFixed(1)})" d="M0,0 C${(r * 0.45).toFixed(1)},${(-r * 0.62).toFixed(1)} ${(r * 1.05).toFixed(1)},${(-r * 0.50).toFixed(1)} ${r.toFixed(1)},0 C${(r * 1.05).toFixed(1)},${(r * 0.50).toFixed(1)} ${(r * 0.45).toFixed(1)},${(r * 0.62).toFixed(1)} 0,0 Z" fill="${palette.flower}" stroke="${palette.line}" stroke-width="${sw}"/>`
+    );
+  }
+  for (let i = 0; i < 5; i++) {
+    const pd = (i / 5) * 360 + 28;
+    const mr = r * 0.64;
+    parts.push(
+      `<path transform="rotate(${pd.toFixed(1)})" d="M0,0 C${(mr * 0.40).toFixed(1)},${(-mr * 0.56).toFixed(1)} ${(mr * 1.0).toFixed(1)},${(-mr * 0.46).toFixed(1)} ${mr.toFixed(1)},0 C${(mr * 1.0).toFixed(1)},${(mr * 0.46).toFixed(1)} ${(mr * 0.40).toFixed(1)},${(mr * 0.56).toFixed(1)} 0,0 Z" fill="${palette.flowerDeep}" opacity="0.55"/>`
+    );
+  }
+  const spPts: string[] = [];
+  for (let i = 0; i <= 32; i++) {
+    const f = i / 32;
+    const th = f * 2.35 * Math.PI * 2;
+    const sr = r * 0.44 * f;
+    spPts.push(`${i === 0 ? 'M' : 'L'}${(Math.cos(th) * sr).toFixed(1)},${(Math.sin(th) * sr).toFixed(1)}`);
+  }
+  parts.push(`<path d="${spPts.join(' ')}" fill="none" stroke="${palette.line}" stroke-width="${sw}" stroke-linecap="round"/>`);
+  return parts.join('');
+}
+
 export function buildGardenSVG(
   width: number,
   height: number,
@@ -3234,7 +3368,8 @@ export function buildGardenSVG(
   letters: GardenLetter[],
   palette: GardenPalette,
   settings: GardenSettings,
-  now: number
+  now: number,
+  stampedFlowers: StampedFlower[] = []
 ): string {
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -3254,11 +3389,20 @@ export function buildGardenSVG(
     `<radialGradient id="tgGlow" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${palette.flower}" stop-opacity="${(0.32 * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.flower}" stop-opacity="0"/></radialGradient>`
   );
   lines.push(
-    `<radialGradient id="tgBgA" cx="20%" cy="20%" r="65%"><stop offset="0%" stop-color="${palette.flower}" stop-opacity="${((isLightBg ? 0.1 : 0.2) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.flower}" stop-opacity="0"/></radialGradient>`
+    `<radialGradient id="tgBgA" cx="20%" cy="20%" r="65%"><stop offset="0%" stop-color="${palette.flower}" stop-opacity="${((isLightBg ? 0.1 : 0.22) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.flower}" stop-opacity="0"/></radialGradient>`
   );
   lines.push(
-    `<radialGradient id="tgBgB" cx="82%" cy="80%" r="62%"><stop offset="0%" stop-color="${palette.stem}" stop-opacity="${((isLightBg ? 0.09 : 0.18) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.stem}" stop-opacity="0"/></radialGradient>`
+    `<radialGradient id="tgBgB" cx="82%" cy="80%" r="62%"><stop offset="0%" stop-color="${palette.stem}" stop-opacity="${((isLightBg ? 0.09 : 0.20) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.stem}" stop-opacity="0"/></radialGradient>`
   );
+  if (settings.textStyle === 'chrome') {
+    lines.push(
+      `<linearGradient id="tgChrome" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="45%" stop-color="#334155"/><stop offset="55%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="${palette.line}"/></linearGradient>`
+    );
+  } else if (settings.textStyle === 'prism') {
+    lines.push(
+      `<linearGradient id="tgPrism" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#A5F3FC"/><stop offset="45%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="${palette.flower}"/></linearGradient>`
+    );
+  }
   lines.push(`</defs>`);
   lines.push(`<rect width="100%" height="100%" fill="${palette.bg}"/>`);
   if (settings.glow > 0.02) {
@@ -3278,13 +3422,40 @@ export function buildGardenSVG(
       const bucket = stem.layer === 'front' ? frontSvg : backSvg;
 
       const pts: string[] = [];
-      const steps = 12;
+      const steps = 16;
       for (let i = 0; i <= steps; i++) {
         const t = geom.startT + (geom.growth - geom.startT) * (i / steps);
         const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, t);
         pts.push(`${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`);
       }
       bucket.push(`<path d="${pts.join(' ')}" fill="none" stroke="${palette.stem}" stroke-width="${(baseW * 0.78).toFixed(1)}" stroke-linecap="round"/>`);
+
+      if (settings.vinesEnabled) {
+        for (const td of stem.tendrils) {
+          if (td.t < geom.startT + 0.04 || geom.growth < td.t + 0.04) continue;
+          const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, td.t);
+          const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, td.t);
+          const deg = ((Math.atan2(tan.y, tan.x) + td.angle) * 180) / Math.PI;
+          const sz = td.size * fontSize;
+          const tPts: string[] = [];
+          const tSteps = 22;
+          for (let k = 0; k <= tSteps; k++) {
+            const frac = k / tSteps;
+            const sx = frac * sz * 1.24;
+            const sy = Math.sin(frac * Math.PI) * sz * 0.22 * td.side;
+            const cs = clamp((frac - 0.34) / 0.66, 0, 1);
+            const ce = cs * cs;
+            const sr = sz * 0.32 * (1 - cs * 0.70) * cs;
+            const th = ce * td.turns * Math.PI * 2 * td.side - Math.PI * 0.5 * td.side;
+            const x = sx + (cs > 0 ? Math.cos(th) * sr : 0);
+            const y = sy + (cs > 0 ? Math.sin(th) * sr : 0);
+            tPts.push(`${k === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+          }
+          bucket.push(
+            `<path transform="translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)}) rotate(${deg.toFixed(1)})" d="${tPts.join(' ')}" fill="none" stroke="${palette.stem}" stroke-width="${Math.max(1.0, sz * 0.075).toFixed(2)}" stroke-linecap="round"/>`
+          );
+        }
+      }
 
       for (const leaf of stem.leaves) {
         if (leaf.t < geom.startT + 0.04 || geom.growth < leaf.t + 0.05) continue;
@@ -3308,36 +3479,9 @@ export function buildGardenSVG(
         const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
         const deg = ((Math.atan2(tan.y, tan.x) + stem.flowerRotation) * 180) / Math.PI;
         const r = stem.flowerSize * fontSize * geom.bloomScale;
-        const sw = Math.max(1.1, r * 0.064).toFixed(2);
-
-        const petalsSvg: string[] = [];
-        if (settings.glow > 0.05) {
-          petalsSvg.push(`<circle r="${(r * 2.1).toFixed(1)}" fill="url(#tgGlow)"/>`);
-        }
-        for (let i = 0; i < 6; i++) {
-          const pd = (i / 6) * 360;
-          petalsSvg.push(
-            `<path transform="rotate(${pd.toFixed(1)})" d="M0,0 C${(r * 0.45).toFixed(1)},${(-r * 0.6).toFixed(1)} ${(r * 1.05).toFixed(1)},${(-r * 0.5).toFixed(1)} ${r.toFixed(1)},0 C${(r * 1.05).toFixed(1)},${(r * 0.5).toFixed(1)} ${(r * 0.45).toFixed(1)},${(r * 0.6).toFixed(1)} 0,0 Z" fill="${palette.flower}" stroke="${palette.line}" stroke-width="${sw}"/>`
-          );
-        }
-        for (let i = 0; i < 5; i++) {
-          const pd = (i / 5) * 360 + 28;
-          const mr = r * 0.64;
-          petalsSvg.push(
-            `<path transform="rotate(${pd.toFixed(1)})" d="M0,0 C${(mr * 0.4).toFixed(1)},${(-mr * 0.56).toFixed(1)} ${(mr * 1.0).toFixed(1)},${(-mr * 0.46).toFixed(1)} ${mr.toFixed(1)},0 C${(mr * 1.0).toFixed(1)},${(mr * 0.46).toFixed(1)} ${(mr * 0.4).toFixed(1)},${(mr * 0.56).toFixed(1)} 0,0 Z" fill="${palette.flower}" stroke="${palette.line}" stroke-width="${sw}"/>`
-          );
-        }
-        const spPts: string[] = [];
-        for (let i = 0; i <= 28; i++) {
-          const f = i / 28;
-          const th = f * 2.2 * Math.PI * 2;
-          const sr = r * 0.42 * f;
-          spPts.push(`${i === 0 ? 'M' : 'L'}${(Math.cos(th) * sr).toFixed(1)},${(Math.sin(th) * sr).toFixed(1)}`);
-        }
-        petalsSvg.push(`<path d="${spPts.join(' ')}" fill="none" stroke="${palette.line}" stroke-width="${sw}" stroke-linecap="round"/>`);
 
         bucket.push(
-          `<g transform="translate(${tip.x.toFixed(1)},${tip.y.toFixed(1)}) rotate(${deg.toFixed(1)})">${petalsSvg.join('')}</g>`
+          `<g transform="translate(${tip.x.toFixed(1)},${tip.y.toFixed(1)}) rotate(${deg.toFixed(1)})">${buildFlowerSVGGroup(stem.flowerVariant, r, palette, settings.glow, isLightBg)}</g>`
         );
       }
     }
@@ -3349,9 +3493,13 @@ export function buildGardenSVG(
     ? 'none'
     : settings.textStyle === 'duotone'
       ? rgba(palette.text, 0.16)
-      : settings.textStyle === 'emboss'
-        ? mixHex(palette.bg, palette.text, 0.24)
-        : palette.text;
+      : settings.textStyle === 'chrome'
+        ? 'url(#tgChrome)'
+        : settings.textStyle === 'prism'
+          ? 'url(#tgPrism)'
+          : settings.textStyle === 'emboss'
+            ? mixHex(palette.bg, palette.text, 0.24)
+            : palette.text;
   const textStroke =
     settings.textStyle === 'outline' ||
     settings.textStyle === 'duotone' ||
@@ -3360,12 +3508,31 @@ export function buildGardenSVG(
     settings.textStyle === 'glow'
       ? ` stroke="${settings.textStyle === 'glow' ? palette.flower : palette.text}" stroke-width="${Math.max(1.4, fontSize * 0.022).toFixed(1)}"`
       : '';
+
+  if (settings.textStyle === 'shadow') {
+    const off = Math.max(2.5, fontSize * 0.032);
+    lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="${palette.stem}" opacity="${isLightBg ? '0.34' : '0.48'}">`);
+    for (const l of letters) {
+      if (l.char === ' ' || l.status !== 'active') continue;
+      lines.push(`<text x="${(l.x + l.recoilX + off).toFixed(1)}" y="${(l.y + l.recoilY + off * 0.85).toFixed(1)}">${esc(l.char)}</text>`);
+    }
+    lines.push(`</g>`);
+  }
+
   lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="${textFill}"${textStroke}>`);
   for (const l of letters) {
     if (l.char === ' ' || l.status !== 'active') continue;
     lines.push(`<text x="${(l.x + l.recoilX).toFixed(1)}" y="${(l.y + l.recoilY).toFixed(1)}">${esc(l.char)}</text>`);
   }
   lines.push(`</g>`);
+
+  for (const sf of stampedFlowers) {
+    if (sf.status !== 'active') continue;
+    const deg = (sf.rotation * 180) / Math.PI;
+    frontSvg.push(
+      `<g transform="translate(${sf.x.toFixed(1)},${sf.y.toFixed(1)}) rotate(${deg.toFixed(1)})">${buildFlowerSVGGroup(sf.flowerVariant, sf.size, palette, settings.glow, isLightBg)}</g>`
+    );
+  }
 
   lines.push(`<g>${frontSvg.join('')}</g>`);
   lines.push(`</svg>`);

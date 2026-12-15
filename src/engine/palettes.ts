@@ -15,7 +15,6 @@ export type FlowerStyle =
   | 'sakura'
   | 'doodle'
   | 'doodle-daisy'
-  | 'doodle-tulip'
   | 'tulip'
   | 'poppy'
   | 'cosmos'
@@ -308,8 +307,7 @@ export const FLOWER_STYLES: Array<{
   { id: 'dahlia', label: 'Dahlia', desc: 'Pompon rosette', group: 'botanical' },
   { id: 'doodle', label: 'Ink Rose', desc: 'Swirled sketch rose', group: 'doodle' },
   { id: 'doodle-daisy', label: 'Sketch Daisy', desc: 'Loose ink daisy', group: 'doodle' },
-  { id: 'doodle-tulip', label: 'Line Tulip', desc: 'Single-stroke tulip', group: 'doodle' },
-  { id: 'wildflower', label: 'Wild Mix', desc: 'All 12 flora species', group: 'botanical' },
+  { id: 'wildflower', label: 'Wild Mix', desc: 'All 11 flora species', group: 'botanical' },
 ];
 
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -363,18 +361,18 @@ export function getGlassTheme(palette: GardenPalette): GlassThemeTokens {
   if (isLightBg) {
     return {
       isLightBg: true,
-      surface: 'rgba(255, 255, 255, 0.56)',
-      surfaceHover: 'rgba(255, 255, 255, 0.78)',
-      surfaceActive: '#141416',
-      border: 'rgba(20, 20, 22, 0.12)',
-      borderStrong: 'rgba(20, 20, 22, 0.28)',
-      highlight: 'rgba(255, 255, 255, 0.85)',
+      surface: 'rgba(255, 255, 255, 0.34)',
+      surfaceHover: 'rgba(255, 255, 255, 0.22)',
+      surfaceActive: 'rgba(20, 20, 22, 0.88)',
+      border: 'rgba(20, 20, 22, 0.14)',
+      borderStrong: 'rgba(20, 20, 22, 0.30)',
+      highlight: 'rgba(255, 255, 255, 0.72)',
       edge: 'rgba(20, 20, 22, 0.08)',
-      sheenTop: 'rgba(255, 255, 255, 0.42)',
-      sheenBottom: 'rgba(255, 255, 255, 0.08)',
+      sheenTop: 'rgba(255, 255, 255, 0.28)',
+      sheenBottom: 'rgba(255, 255, 255, 0.04)',
       tintRim,
       textPrimary: '#141416',
-      textMuted: 'rgba(20, 20, 22, 0.58)',
+      textMuted: 'rgba(20, 20, 22, 0.62)',
       sliderTrack: 'rgba(20, 20, 22, 0.16)',
       sliderThumb: '#141416',
       auraOpacityA: 0.13,
@@ -384,18 +382,18 @@ export function getGlassTheme(palette: GardenPalette): GlassThemeTokens {
 
   return {
     isLightBg: false,
-    surface: 'rgba(255, 255, 255, 0.09)',
-    surfaceHover: 'rgba(255, 255, 255, 0.16)',
-    surfaceActive: '#FFFFFF',
-    border: 'rgba(255, 255, 255, 0.17)',
-    borderStrong: 'rgba(255, 255, 255, 0.38)',
-    highlight: 'rgba(255, 255, 255, 0.28)',
-    edge: 'rgba(255, 255, 255, 0.08)',
-    sheenTop: 'rgba(255, 255, 255, 0.16)',
-    sheenBottom: 'rgba(255, 255, 255, 0.03)',
+    surface: 'rgba(255, 255, 255, 0.055)',
+    surfaceHover: 'rgba(255, 255, 255, 0.045)',
+    surfaceActive: 'rgba(255, 255, 255, 0.90)',
+    border: 'rgba(255, 255, 255, 0.15)',
+    borderStrong: 'rgba(255, 255, 255, 0.36)',
+    highlight: 'rgba(255, 255, 255, 0.24)',
+    edge: 'rgba(255, 255, 255, 0.07)',
+    sheenTop: 'rgba(255, 255, 255, 0.11)',
+    sheenBottom: 'rgba(255, 255, 255, 0.02)',
     tintRim,
     textPrimary: '#FAFAFC',
-    textMuted: 'rgba(250, 250, 252, 0.62)',
+    textMuted: 'rgba(250, 250, 252, 0.64)',
     sliderTrack: 'rgba(255, 255, 255, 0.18)',
     sliderThumb: '#FFFFFF',
     auraOpacityA: 0.22,

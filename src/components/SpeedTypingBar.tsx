@@ -109,7 +109,7 @@ export function SpeedTypingBar({
       data-speed-typed={session.typed.length}
       data-speed-finished={isFinished ? 'true' : 'false'}
       data-speed-lines={lines.length}
-      className="fixed top-14 left-1/2 z-20 w-[min(600px,calc(100vw-24px))] -translate-x-1/2 rounded-2xl border px-3.5 py-3 liquid-glass lg:top-4 lg:w-[min(600px,calc(100vw-460px))] sm:px-5 sm:py-3.5"
+      className="fixed top-12 left-1/2 z-20 w-[min(600px,calc(100vw-24px))] -translate-x-1/2 rounded-2xl border px-3.5 py-2.5 liquid-glass sm:top-14 sm:px-5 sm:py-3.5 lg:top-4 lg:w-[min(600px,calc(100vw-460px))]"
       style={glassVars}
     >
       {/* Structured multi-line target sentence with clear line progression */}
@@ -221,10 +221,10 @@ export function SpeedTypingBar({
             e.stopPropagation();
             onNewSentence();
           }}
-          className="liquid-glass-button inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] whitespace-nowrap shrink-0"
+          className="liquid-glass-button inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] whitespace-nowrap shrink-0"
           style={{
             borderColor: glass.border,
-            backgroundColor: glass.surfaceHover,
+            backgroundColor: 'transparent',
             color: glass.textPrimary,
           }}
         >

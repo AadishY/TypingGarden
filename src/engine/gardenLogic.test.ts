@@ -37,6 +37,7 @@ import {
   deflectPrevLetterStems,
   getLetterAnatomy,
 } from './letterAnatomy';
+import { computeGardenLayout } from './glyphSampler';
 import { encodeAnimatedGif } from './gifEncoder';
 import {
   SPEED_SENTENCES,
@@ -51,19 +52,20 @@ import {
   undoSpeedCharacter,
 } from './speedTyping';
 import { buildStandaloneHtml } from './standaloneHtml';
+import { buildGardenSVG } from './canvasRenderer';
 
-test('default garden settings disable boil, add sakura, remove lily/bell/sun/orchid, and expose 14 fonts, 8 letter styles (Depth 2nd), 33 themes & 13 flower collections', () => {
+test('default garden settings disable boil, add sakura, remove line-tulip/lily/bell/sun/orchid, and expose 14 fonts, 8 letter styles (Depth 2nd), 33 themes & 12 flower collections', () => {
   assert.equal(DEFAULT_GARDEN_SETTINGS.boil, false);
   assert.equal(DEFAULT_GARDEN_SETTINGS.vinesEnabled, true);
   assert.equal(DEFAULT_GARDEN_SETTINGS.vineLength, 1.0);
   assert.equal(DEFAULT_GARDEN_SETTINGS.fontId, 'cormorant');
   assert.equal(DEFAULT_GARDEN_SETTINGS.textStyle, 'solid');
-  assert.equal(FLOWER_STYLES.length, 13);
+  assert.equal(FLOWER_STYLES.length, 12);
   assert.equal(FLOWER_STYLES.some((s) => s.id === 'sakura'), true);
   assert.equal(FLOWER_STYLES.some((s) => s.id === 'tulip'), true);
   assert.equal(FLOWER_STYLES.some((s) => s.id === 'doodle'), true);
   assert.equal(FLOWER_STYLES.some((s) => s.id === 'doodle-daisy'), true);
-  assert.equal(FLOWER_STYLES.some((s) => s.id === 'doodle-tulip'), true);
+  assert.equal(FLOWER_STYLES.some((s) => (s.id as string) === 'doodle-tulip'), false);
   assert.equal(FLOWER_STYLES.some((s) => s.id === 'poppy'), true);
   assert.equal(FLOWER_STYLES.some((s) => (s.id as string) === 'doodle-bell'), false);
   assert.equal(FLOWER_STYLES.some((s) => (s.id as string) === 'doodle-sun'), false);
@@ -476,6 +478,8 @@ test('adaptive liquid-glass theme distinguishes dark and light palettes', () => 
   assert.equal(getGlassTheme(evergreen).isLightBg, false);
   assert.equal(getGlassTheme(paper).isLightBg, true);
   assert.equal(getGlassTheme(matcha).isLightBg, true);
+  assert.ok(getGlassTheme(noir).surface.includes('0.055'));
+  assert.ok(getGlassTheme(paper).surface.includes('0.34'));
 });
 
 test('butterfly perch selector picks nearest unoccupied bloom', () => {
@@ -504,12 +508,121 @@ test('embeddable HTML export is clean, zero-sidebar, and preserves text + sakura
   assert.ok(html.includes('"flowerStyle":"sakura"'));
   assert.ok(html.includes('"textStyle":"shadow"'));
   assert.ok(html.includes('pointermove'));
-  // Zero UI chrome / sidebar / typing inputs
+  assert.ok(html.includes("variant === 'poppy'") && html.includes("variant === 'lotus'") && html.includes("variant === 'dahlia'"));
+  // Pure zero-chrome embed: no typing inputs, no sidebars, no footer hints, no controls
   assert.ok(!html.includes('<input'));
+  assert.ok(!html.includes('<aside'));
+  assert.ok(!html.includes('<button'));
   assert.ok(!html.includes('id="bar"'));
   assert.ok(!html.includes('id="palettes"'));
+  assert.ok(!html.includes('type to grow'));
   assert.ok(html.includes('</html>'));
 
   const petiteStamp = createStampedFlower(1, 300, 260, 1000, 140, 'rose');
   assert.ok(petiteStamp.size >= 11 && petiteStamp.size <= 22, 'double-tap bloom should stay petite');
+});
+
+test('vector SVG export renders distinct flower geometry, depth shadow text, tendrils, and stamped blooms', () => {
+  let state = createInitialGardenState();
+  for (const ch of 'bloom') {
+    state = addLetterToGarden(
+      state,
+      ch,
+      fallbackAnchorsForChar(ch),
+      1000,
+      { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'wildflower' }
+    ).state;
+  }
+  state.letters.forEach((l, idx) => {
+    l.x = 260 + idx * 95;
+    l.y = 420;
+    l.targetX = l.x;
+    l.targetY = l.y;
+    l.layoutInitialized = true;
+    l.createdAt = 0;
+  });
+
+  const stamp = createStampedFlower(99, 512, 220, 0, 140, 'sakura');
+  const svgDepth = buildGardenSVG(
+    1080,
+    1080,
+    140,
+    state.letters,
+    PALETTES[0],
+    { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'sakura', textStyle: 'shadow', vinesEnabled: true },
+    5000,
+    [stamp]
+  );
+
+  assert.ok(svgDepth.includes('<svg xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(svgDepth.includes('id="tgGlow"'));
+  assert.ok(svgDepth.includes('opacity="0.48"'), 'Depth shadow text offset layer should be exported');
+  assert.ok(svgDepth.includes('transform="translate(512.0,220.0)'), 'double-tap stamped bloom should appear in SVG');
+  assert.ok(svgDepth.includes('stroke-linecap="round"'), 'curlicue tendrils and stems should export cleanly');
+
+  const svgTulip = buildGardenSVG(
+    1080,
+    1080,
+    140,
+    state.letters,
+    PALETTES[0],
+    { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'tulip', textStyle: 'chrome' },
+    5000
+  );
+  const svgDahlia = buildGardenSVG(
+    1080,
+    1080,
+    140,
+    state.letters,
+    PALETTES[0],
+    { ...DEFAULT_GARDEN_SETTINGS, flowerStyle: 'dahlia', textStyle: 'prism' },
+    5000
+  );
+  assert.ok(svgTulip.includes('id="tgChrome"'));
+  assert.ok(svgDahlia.includes('id="tgPrism"'));
+  assert.notEqual(svgTulip, svgDahlia, 'distinct flower species must generate distinct vector paths in SVG');
+});
+
+test('type and speed modes start with larger display typography and dynamically decrease font size while typing', () => {
+  const mockCtx = {
+    font: '',
+    measureText: (txt: string) => ({ width: (txt === ' ' ? 0.3 : 0.6) * parseFloat((mockCtx.font.match(/(\d+(?:\.\d+)?)px/)?.[1]) || '100') }),
+  } as unknown as CanvasRenderingContext2D;
+
+  // Type mode: short word starts huge and dynamically decreases as more letters are typed
+  let typeShort = createInitialGardenState();
+  for (const ch of 'in') {
+    typeShort = addLetterToGarden(typeShort, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  const shortLayout = computeGardenLayout(mockCtx, typeShort.letters, 1440, 900);
+
+  let typeLong = createInitialGardenState();
+  for (const ch of 'in bloom under twilight') {
+    typeLong = ch === ' '
+      ? cutStemsForNewGarden(typeLong, 1000).state
+      : addLetterToGarden(typeLong, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  const longLayout = computeGardenLayout(mockCtx, typeLong.letters, 1440, 900);
+
+  assert.ok(shortLayout.fontSize >= 200, `expected bold large starting size in Type mode (>=200), got ${shortLayout.fontSize}`);
+  assert.ok(longLayout.fontSize < shortLayout.fontSize * 0.85, 'Type mode should dynamically scale font size down as more letters are typed');
+
+  // Speed mode: early keystrokes render bold & large, then shrink dynamically toward full sentence fit
+  const sentence = 'wild roses climb the quiet stone wall at dusk';
+  let speedEarly = createInitialGardenState();
+  for (const ch of 'wi') {
+    speedEarly = addLetterToGarden(speedEarly, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  const speedEarlyLayout = computeGardenLayout(mockCtx, speedEarly.letters, 1440, 900, false, undefined, sentence);
+
+  let speedLate = createInitialGardenState();
+  for (const ch of 'wild roses climb the quiet stone') {
+    speedLate = ch === ' '
+      ? cutStemsForNewGarden(speedLate, 1000).state
+      : addLetterToGarden(speedLate, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  const speedLateLayout = computeGardenLayout(mockCtx, speedLate.letters, 1440, 900, false, undefined, sentence);
+
+  assert.ok(speedEarlyLayout.fontSize >= 120, `expected bold large starting size in Speed mode (>=120), got ${speedEarlyLayout.fontSize}`);
+  assert.ok(speedLateLayout.fontSize < speedEarlyLayout.fontSize, 'Speed mode should dynamically decrease font size as user keeps typing');
 });

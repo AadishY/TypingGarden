@@ -148,9 +148,9 @@ export function computeGardenLayout(
     isSquarePoster
       ? { top: height * 0.14, bottom: height * 0.14, horizontal: width * 0.12 }
       : {
-          top: isNarrow ? 92 : 96,
-          bottom: isNarrow ? 156 : 112,
-          horizontal: isNarrow ? 28 : Math.max(56, width * 0.10),
+          top: isNarrow ? 78 : 96,
+          bottom: isNarrow ? 168 : 112,
+          horizontal: isNarrow ? 24 : Math.max(56, width * 0.10),
         }
   );
 
@@ -158,14 +158,14 @@ export function computeGardenLayout(
   const usableH = Math.max(160, height - insets.top - insets.bottom);
   const maxTextH = usableH * (isSquarePoster ? 0.64 : 0.68);
 
-  // Pre-wrapped structured multi-line layout for Speed Typing mode
+  // Pre-wrapped structured multi-line layout for Speed Typing mode with dynamic font scaling
   if (speedTargetSentence && speedTargetSentence.length > 0) {
     const maxCharsPerLine = isNarrow ? 17 : width < 1024 ? 22 : 26;
     const segments = splitSentenceIntoLines(speedTargetSentence, maxCharsPerLine);
 
-    const measurePlanned = (fs: number) => {
+    const measurePlanned = (fs: number, subset = segments) => {
       ctx.font = getCanvasFont(fs, fontId, italic);
-      const segWidths = segments.map((seg) => {
+      const segWidths = subset.map((seg) => {
         let sum = 0;
         for (const ch of seg.text) {
           sum += ch === ' ' ? fs * 0.30 : Math.max(fs * 0.18, ctx.measureText(ch).width);
@@ -173,27 +173,57 @@ export function computeGardenLayout(
         return sum;
       });
       const widest = Math.max(0, ...segWidths);
-      const lh = fs * 1.30;
-      return { segWidths, widest, lh, totalH: segments.length * lh };
+      const lh = fs * 1.28;
+      return { segWidths, widest, lh, totalH: subset.length * lh };
     };
 
-    let fontSize = clamp(Math.min(usableW * 0.12, usableH * 0.24), 26, isNarrow ? 54 : 88);
-    let planned = measurePlanned(fontSize);
+    // Fit size for the complete target sentence (raised ceiling so full phrases stay bold)
+    let fullSentenceSize = clamp(Math.min(usableW * 0.145, usableH * 0.27), 28, isNarrow ? 64 : 102);
+    let plannedFull = measurePlanned(fullSentenceSize, segments);
     let guard = 0;
-    while ((planned.widest > usableW || planned.totalH > maxTextH) && fontSize > 22 && guard < 30) {
-      const sW = planned.widest > usableW ? usableW / planned.widest : 1;
-      const sH = planned.totalH > maxTextH ? maxTextH / planned.totalH : 1;
-      fontSize = Math.max(22, fontSize * Math.min(sW, sH) * 0.95);
-      planned = measurePlanned(fontSize);
+    while ((plannedFull.widest > usableW || plannedFull.totalH > maxTextH) && fullSentenceSize > 24 && guard < 30) {
+      const sW = plannedFull.widest > usableW ? usableW / plannedFull.widest : 1;
+      const sH = plannedFull.totalH > maxTextH ? maxTextH / plannedFull.totalH : 1;
+      fullSentenceSize = Math.max(24, fullSentenceSize * Math.min(sW, sH) * 0.95);
+      plannedFull = measurePlanned(fullSentenceSize, segments);
       guard++;
     }
 
-    ctx.font = getCanvasFont(fontSize, fontId, italic);
     const activeLetters = letters.filter((l) => l.status === 'active');
     const activeLineCount = Math.max(
       1,
       segments.filter((s) => activeLetters.length > s.startCharIndex).length
     );
+
+    // Start noticeably larger for early keystrokes and decrease smoothly as the user keeps typing
+    const startMaxSize = clamp(
+      Math.min(usableW * (isNarrow ? 0.24 : 0.19), usableH * 0.34),
+      Math.max(48, fullSentenceSize),
+      isNarrow ? 104 : 164
+    );
+    const typedNonSpace = activeLetters.filter((l) => l.char !== ' ').length;
+    const totalChars = Math.max(8, speedTargetSentence.replace(/\s+/g, '').length);
+    const shrinkProgress = clamp(Math.max(0, typedNonSpace - 1) / (totalChars * 0.86), 0, 1);
+    let fontSize = startMaxSize - (startMaxSize - fullSentenceSize) * Math.pow(shrinkProgress, 0.82);
+
+    const activeSegs = segments.slice(0, activeLineCount).map((seg) => {
+      const typedLen = Math.max(0, Math.min(seg.text.length, activeLetters.length - seg.startCharIndex));
+      return {
+        ...seg,
+        text: seg.text.slice(0, Math.max(1, typedLen)),
+      };
+    });
+    let planned = measurePlanned(fontSize, activeSegs);
+    let activeGuard = 0;
+    while ((planned.widest > usableW || planned.totalH > maxTextH) && fontSize > fullSentenceSize && activeGuard < 24) {
+      const sW = planned.widest > usableW ? usableW / planned.widest : 1;
+      const sH = planned.totalH > maxTextH ? maxTextH / planned.totalH : 1;
+      fontSize = Math.max(fullSentenceSize, fontSize * Math.min(sW, sH) * 0.95);
+      planned = measurePlanned(fontSize, activeSegs);
+      activeGuard++;
+    }
+
+    ctx.font = getCanvasFont(fontSize, fontId, italic);
 
     const activeTotalH = activeLineCount * planned.lh;
     const centerRegionY = insets.top + usableH * 0.52;
@@ -263,7 +293,7 @@ export function computeGardenLayout(
 
   const activeLetters = letters.filter((l) => l.status === 'active');
   if (activeLetters.length === 0) {
-    const defaultSize = clamp(Math.min(usableW * 0.22, usableH * 0.34), 48, 200);
+    const defaultSize = clamp(Math.min(usableW * 0.25, usableH * 0.42), 54, 240);
     return {
       fontSize: defaultSize,
       lineHeight: defaultSize * 1.2,
@@ -334,14 +364,21 @@ export function computeGardenLayout(
     return { lines, lineWidths, letterWidths, widestLine, totalHeight, lineHeight };
   };
 
-  let fontSize = clamp(
+  const nonSpaceCount = activeLetters.filter((l) => l.char !== ' ').length;
+  const maxStartingSize = clamp(
     Math.min(
-      usableW * (isSquarePoster ? 0.25 : isNarrow ? 0.28 : 0.20),
-      usableH * (isSquarePoster ? 0.28 : 0.34)
+      usableW * (isSquarePoster ? 0.27 : isNarrow ? 0.34 : 0.25),
+      usableH * (isSquarePoster ? 0.30 : 0.42)
     ),
-    26,
-    isSquarePoster ? 205 : 210
+    36,
+    isSquarePoster ? 215 : isNarrow ? 176 : 254
   );
+  // Smoothly taper down font size as the user keeps typing so longer words breathe naturally
+  const dynamicTypingTaper = isSquarePoster
+    ? clamp(1.0 - Math.max(0, nonSpaceCount - 4) * 0.015, 0.56, 1.0)
+    : clamp(1.0 - Math.max(0, nonSpaceCount - 2) * 0.022, 0.42, 1.0);
+
+  let fontSize = Math.max(26, maxStartingSize * dynamicTypingTaper);
 
   let layout = measureAt(fontSize);
   let guard = 0;

@@ -372,7 +372,7 @@ export function PosterStudio({
       const preset = presetRef.current;
       // Silky 20 FPS (50ms/frame) seamless loop with frame-delta compression
       const delayMs = 50;
-      const frameCount = Math.min(48, Math.max(36, Math.round(preset.durationMs / 100)));
+      const frameCount = Math.min(44, Math.max(30, Math.round(preset.durationMs / 100)));
       const off = document.createElement('canvas');
       off.width = gifSize;
       off.height = gifSize;
@@ -536,7 +536,7 @@ export function PosterStudio({
   };
 
   const panelVars: CSSProperties = {
-    backgroundColor: glass.isLightBg ? 'rgba(255, 255, 255, 0.72)' : 'rgba(10, 10, 14, 0.74)',
+    backgroundColor: glass.isLightBg ? 'rgba(255, 255, 255, 0.44)' : 'rgba(10, 10, 14, 0.48)',
     borderColor: glass.border,
     color: glass.textPrimary,
     ['--glass-highlight' as string]: glass.highlight,
@@ -552,11 +552,11 @@ export function PosterStudio({
       exit={{ opacity: 0 }}
       transition={{ duration: 0.28 }}
       aria-label="Poster studio"
-      className="fixed inset-0 z-20 flex flex-col overflow-y-auto md:grid md:grid-cols-[minmax(300px,356px)_minmax(0,1fr)] md:overflow-hidden"
+      className="fixed inset-0 z-20 flex h-[100dvh] flex-col overflow-y-auto overscroll-contain md:grid md:grid-cols-[minmax(300px,356px)_minmax(0,1fr)] md:overflow-hidden"
     >
       {/* Left Liquid Glass Control Panel */}
       <aside
-        className="order-2 flex flex-col gap-6 border-t p-6 backdrop-blur-2xl md:order-1 md:h-full md:overflow-y-auto md:border-t-0 md:border-r md:pt-16"
+        className="order-2 flex flex-col gap-5 border-t p-5 pb-10 backdrop-blur-2xl md:order-1 md:h-full md:gap-6 md:overflow-y-auto md:overscroll-contain md:border-t-0 md:border-r md:p-6 md:pt-16 md:pb-6"
         style={panelVars}
       >
         <div>
@@ -595,7 +595,7 @@ export function PosterStudio({
             className="liquid-glass-button inline-flex w-fit cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs tracking-[0.04em]"
             style={{
               borderColor: glass.border,
-              backgroundColor: glass.surfaceHover,
+              backgroundColor: 'transparent',
               color: glass.textPrimary,
             }}
           >
@@ -604,7 +604,7 @@ export function PosterStudio({
           </button>
         </div>
 
-        {/* Flower collection (13 Botanical & Doodle styles) */}
+        {/* Flower collection (12 Botanical & Doodle styles) */}
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
             <span>Flower collection</span>
@@ -623,7 +623,7 @@ export function PosterStudio({
                   className="liquid-glass-button cursor-pointer rounded-xl border px-2.5 py-1.5 text-center text-xs whitespace-nowrap"
                   style={{
                     borderColor: active ? glass.borderStrong : glass.border,
-                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    backgroundColor: active ? glass.surfaceActive : 'transparent',
                     color: active ? activeText : glass.textPrimary,
                   }}
                 >
@@ -673,7 +673,7 @@ export function PosterStudio({
                   className="liquid-glass-button cursor-pointer rounded-xl border px-2.5 py-1 text-xs"
                   style={{
                     borderColor: active ? glass.borderStrong : glass.border,
-                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    backgroundColor: active ? glass.surfaceActive : 'transparent',
                     color: active ? activeText : glass.textPrimary,
                     fontFamily: f.family,
                   }}
@@ -703,7 +703,7 @@ export function PosterStudio({
                           ? 'rgba(56,189,248,0.34)'
                           : 'rgba(155,225,255,0.38)'
                         : glass.border,
-                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    backgroundColor: active ? glass.surfaceActive : 'transparent',
                     color: active ? activeText : glass.textMuted,
                   }}
                 >
@@ -723,7 +723,7 @@ export function PosterStudio({
             {MOTION_PRESETS.map((p) => {
               const active = p.id === presetId;
               const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
-              const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.75)' : 'rgba(10,10,10,0.68)';
+              const activeSub = glass.isLightBg ? 'rgba(255,255,255,0.86)' : 'rgba(10,10,10,0.78)';
               return (
                 <button
                   key={p.id}
@@ -734,7 +734,7 @@ export function PosterStudio({
                   className="liquid-glass-button flex cursor-pointer flex-col gap-1 rounded-xl border px-3 py-2.5 text-left"
                   style={{
                     borderColor: active ? glass.borderStrong : glass.border,
-                    backgroundColor: active ? glass.surfaceActive : glass.surfaceHover,
+                    backgroundColor: active ? glass.surfaceActive : 'transparent',
                     color: active ? activeText : glass.textPrimary,
                   }}
                 >
@@ -753,7 +753,7 @@ export function PosterStudio({
           <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
             Palette
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-2 sm:gap-2">
             {PALETTES.map((p, idx) => {
               const active = idx === paletteIndex;
               return (
@@ -827,7 +827,7 @@ export function PosterStudio({
               className="liquid-glass-button cursor-pointer rounded-full border px-3.5 py-2.5 text-xs font-medium tracking-[0.04em] disabled:opacity-50"
               style={{
                 borderColor: glass.borderStrong,
-                backgroundColor: glass.surfaceHover,
+                backgroundColor: 'transparent',
                 color: glass.textPrimary,
               }}
             >
@@ -842,7 +842,7 @@ export function PosterStudio({
               className="liquid-glass-button cursor-pointer rounded-full border px-3 py-2.5 text-xs tracking-[0.04em]"
               style={{
                 borderColor: glass.border,
-                backgroundColor: glass.surfaceHover,
+                backgroundColor: 'transparent',
                 color: glass.textPrimary,
               }}
             >
@@ -855,7 +855,7 @@ export function PosterStudio({
               className="liquid-glass-button cursor-pointer rounded-full border px-3 py-2.5 text-xs tracking-[0.04em]"
               style={{
                 borderColor: glass.border,
-                backgroundColor: glass.surfaceHover,
+                backgroundColor: 'transparent',
                 color: glass.textPrimary,
               }}
             >
@@ -871,9 +871,9 @@ export function PosterStudio({
       </aside>
 
       {/* Right Stage: 1080x1080 Liquid-Glass Framed Poster */}
-      <div className="order-1 flex min-w-0 items-center justify-center px-5 pt-20 pb-6 md:order-2 md:p-12">
+      <div className="order-1 flex min-w-0 items-center justify-center px-4 pt-16 pb-4 md:order-2 md:p-12">
         <div
-          className="relative w-full max-w-[min(560px,calc(100vh-112px))] rounded-2xl border p-2.5 liquid-glass"
+          className="relative w-full max-w-[min(420px,84vw)] rounded-2xl border p-2 liquid-glass md:max-w-[min(560px,calc(100vh-112px))] md:p-2.5"
           style={{
             borderColor: glass.border,
             backgroundColor: glass.surface,

@@ -41,6 +41,33 @@ export default function App() {
   const showLoader = !userSkipped && !(fontsReady && showcaseDone);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    const previewImageUrl = `${window.location.origin}/og-preview.png`;
+
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = canonicalUrl;
+
+    const ensureMeta = (attr: 'property' | 'name', key: string, value: string) => {
+      let tag = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute(attr, key);
+        document.head.appendChild(tag);
+      }
+      tag.content = value;
+    };
+    ensureMeta('property', 'og:url', canonicalUrl);
+    ensureMeta('property', 'og:image', previewImageUrl);
+    ensureMeta('name', 'twitter:image', previewImageUrl);
+  }, []);
+
+  useEffect(() => {
     if (skipOnBoot) return;
     const fontFallback = window.setTimeout(() => setFontsReady(true), 1200);
     // Let the looping Typing / Garden rose bloom & wither showcase play gracefully before revealing studio
@@ -219,6 +246,7 @@ export default function App() {
         palette={palette}
         settings={settings}
         mode={mode}
+        paused={showLoader}
         speedSentence={mode === 'speed' ? speedSession.sentence : undefined}
         onSpeedKey={handleSpeedKey}
         onReady={() => setFontsReady(true)}

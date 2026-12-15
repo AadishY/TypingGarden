@@ -52,7 +52,6 @@ const WILD_ORDER: ResolvedFlowerVariant[] = [
   'sakura',
   'doodle',
   'doodle-daisy',
-  'doodle-tulip',
   'tulip',
   'poppy',
   'cosmos',
@@ -80,6 +79,7 @@ interface TypeGardenCanvasProps {
   palette: GardenPalette;
   settings: GardenSettings;
   mode: 'type' | 'speed' | 'poster';
+  paused?: boolean;
   speedSentence?: string;
   onSpeedKey?: (key: string) => void;
   onTextChange?: (text: string) => void;
@@ -88,13 +88,13 @@ interface TypeGardenCanvasProps {
 
 export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCanvasProps>(
   function TypeGardenCanvas(
-    { palette, settings, mode, speedSentence, onSpeedKey, onTextChange, onReady },
+    { palette, settings, mode, paused = false, speedSentence, onSpeedKey, onTextChange, onReady },
     ref
   ) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
-    const active = mode === 'type' || mode === 'speed';
+    const active = (mode === 'type' || mode === 'speed') && !paused;
 
     const paletteRef = useRef(palette);
     const settingsRef = useRef(settings);
@@ -116,7 +116,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
     const stateRef = useRef<GardenState>(createInitialGardenState());
     const contourCacheRef = useRef<GlyphContourCache>(new GlyphContourCache());
-    const fontSizeRef = useRef<number>(140);
+    const fontSizeRef = useRef<number>(170);
+    const targetFontSizeRef = useRef<number>(170);
     const sizeRef = useRef<{ w: number; h: number }>({ w: 1280, h: 800 });
 
     const pointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -164,19 +165,19 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       const isSpeed = modeRef.current === 'speed';
       if (isSpeed) {
         return {
-          top: isNarrow ? 210 : 168,
-          bottom: isNarrow ? 154 : 112,
+          top: isNarrow ? 198 : 168,
+          bottom: isNarrow ? 166 : 112,
           horizontal: isNarrow ? 24 : Math.max(56, w * 0.10),
         };
       }
       return {
-        top: isNarrow ? 84 : 88,
-        bottom: isNarrow ? 154 : 108,
+        top: isNarrow ? 76 : 88,
+        bottom: isNarrow ? 168 : 108,
         horizontal: isNarrow ? 24 : Math.max(56, w * 0.10),
       };
     };
 
-    const runLayout = () => {
+    const runLayout = (snapFont = false) => {
       const cv = canvasRef.current;
       if (!cv) return;
       const ctx = cv.getContext('2d');
@@ -192,7 +193,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         settingsRef.current.fontId,
         settingsRef.current.italic
       );
-      fontSizeRef.current = res.fontSize;
+      targetFontSizeRef.current = res.fontSize;
+      if (snapFont || stateRef.current.letters.length <= 1) {
+        fontSizeRef.current = res.fontSize;
+      }
     };
 
     const emitPetalsFromLetter = (letterIdx: number, countPerStem: number) => {
@@ -620,7 +624,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           stateRef.current.letters,
           paletteRef.current,
           settingsRef.current,
-          performance.now()
+          performance.now(),
+          stampedFlowersRef.current
         );
         const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
         const url = URL.createObjectURL(blob);
@@ -689,7 +694,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         cv.width = Math.round(w * dpr);
         cv.height = Math.round(h * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        runLayout();
+        runLayout(true);
       };
 
       handleResize();
@@ -736,13 +741,6 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           }, 55 + idx * 72);
           demoTimers.push(tid);
         });
-
-        const visitorTimer = window.setTimeout(() => {
-          if (!bootCancelled && stateRef.current.isDemo && perchesRef.current.length > 0) {
-            spawnButterfly(sizeRef.current.w * 0.2, sizeRef.current.h * 0.34);
-          }
-        }, 1250);
-        demoTimers.push(visitorTimer);
       };
 
       const fontSpec = getCanvasFont(120, settingsRef.current.fontId, settingsRef.current.italic);
@@ -779,7 +777,27 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
       const onPointerMove = (e: PointerEvent) => {
         if (!activeRef.current) return;
+        const prev = pointerRef.current;
         pointerRef.current = { x: e.clientX, y: e.clientY };
+        if (
+          prev &&
+          settingsRef.current.glow > 0.08 &&
+          motesRef.current.length < (sizeRef.current.w < 640 ? 14 : 32) &&
+          Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 10 &&
+          Math.random() < 0.28
+        ) {
+          motesRef.current.push({
+            x: e.clientX + (Math.random() - 0.5) * 18,
+            y: e.clientY + (Math.random() - 0.5) * 18,
+            vx: (e.clientX - prev.x) * 0.03 + (Math.random() - 0.5) * 0.3,
+            vy: -0.22 - Math.random() * 0.35,
+            radius: 1.1 + Math.random() * 1.15,
+            phase: Math.random() * Math.PI * 2,
+            life: 0,
+            maxLife: 56 + Math.random() * 38,
+            color: Math.random() < 0.55 ? paletteRef.current.line : paletteRef.current.flower,
+          });
+        }
       };
       const onPointerLeave = () => {
         pointerRef.current = null;
@@ -802,10 +820,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
       const scheduleNext = (turnaroundMs: number) => {
         if (disposed) return;
-        if (turnaroundMs > 19) {
+        if (turnaroundMs > 28) {
           yieldTimer = window.setTimeout(() => {
             if (!disposed) rafId = requestAnimationFrame(tick);
-          }, 28);
+          }, Math.min(80, Math.round(turnaroundMs * 0.65)));
         } else {
           rafId = requestAnimationFrame(tick);
         }
@@ -849,6 +867,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         }
 
         const glide = 1 - Math.exp(-15 * dt);
+        fontSizeRef.current += (targetFontSizeRef.current - fontSizeRef.current) * glide;
         for (const letter of stateRef.current.letters) {
           if (letter.status === 'active') {
             // Smooth fluid glide to centered layout target — eliminates abrupt snapping on Backspace/typing

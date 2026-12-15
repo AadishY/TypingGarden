@@ -269,12 +269,14 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
 
     let disposed = false;
     let rafId = 0;
+    let yieldTimer = 0;
     let prevNow = performance.now();
     let lastMoteAt = 0;
 
     const tick = (now: number) => {
       if (disposed) return;
-      const dt = Math.min(0.05, Math.max(0.004, (now - prevNow) / 1000));
+      const turnaroundMs = now - prevNow;
+      const dt = Math.min(0.05, Math.max(0.004, turnaroundMs / 1000));
       prevNow = now;
 
       state = pruneFinishedLetters(state, now);
@@ -361,7 +363,14 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
         disableAmbientBg: true,
       });
 
-      rafId = requestAnimationFrame(tick);
+      const frameMs = Math.max(turnaroundMs, performance.now() - now);
+      if (frameMs > 28) {
+        yieldTimer = window.setTimeout(() => {
+          if (!disposed) rafId = requestAnimationFrame(tick);
+        }, Math.min(90, Math.round(frameMs * 0.75)));
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
     rafId = requestAnimationFrame(tick);
@@ -369,6 +378,7 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      clearTimeout(yieldTimer);
       clearCycleTimers();
       window.removeEventListener('resize', handleResize);
     };
