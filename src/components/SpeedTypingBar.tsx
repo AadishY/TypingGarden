@@ -89,19 +89,19 @@ export function SpeedTypingBar({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: -12, scale: 0.97 }}
+      initial={{ opacity: 0, y: -10, scale: 0.98 }}
       animate={{
         opacity: 1,
         y: 0,
         scale: 1,
         x: recentMistake ? [0, -4, 4, -2, 0] : 0,
       }}
-      exit={{ opacity: 0, y: -10, scale: 0.97 }}
+      exit={{ opacity: 0, y: -8, scale: 0.98 }}
       transition={{
         x: { type: 'tween', duration: 0.22, ease: 'easeInOut' },
-        opacity: { type: 'spring', stiffness: 360, damping: 30 },
-        y: { type: 'spring', stiffness: 360, damping: 30 },
-        scale: { type: 'spring', stiffness: 360, damping: 30 },
+        opacity: { duration: 0.26, ease: [0.22, 1, 0.36, 1] },
+        y: { duration: 0.26, ease: [0.22, 1, 0.36, 1] },
+        scale: { duration: 0.26, ease: [0.22, 1, 0.36, 1] },
       }}
       onClick={(e) => {
         e.stopPropagation();
@@ -143,10 +143,12 @@ export function SpeedTypingBar({
               className="transition-opacity duration-200"
               style={{ opacity: isCompletedLine && !isFinished ? 0.5 : 1 }}
             >
-              <span style={{ color: glass.textPrimary }}>{typedPart}</span>
+              <span className="transition-colors duration-500" style={{ color: glass.textPrimary }}>
+                {typedPart}
+              </span>
               {nextChar && (
                 <span
-                  className="inline-block rounded-sm px-[2px] font-medium underline decoration-2 underline-offset-4"
+                  className="inline-block rounded-sm px-[2px] font-medium underline decoration-2 underline-offset-4 transition-colors duration-300"
                   style={{
                     color: palette.flower,
                     textDecorationColor: palette.flower,
@@ -160,7 +162,7 @@ export function SpeedTypingBar({
               )}
               {needsTrailingSpace && (
                 <span
-                  className="ml-0.5 inline-block rounded-sm px-1 text-xs font-medium underline decoration-2 underline-offset-4"
+                  className="ml-0.5 inline-block rounded-sm px-1 text-xs font-medium underline decoration-2 underline-offset-4 transition-colors duration-300"
                   style={{
                     color: palette.flower,
                     textDecorationColor: palette.flower,
@@ -172,7 +174,9 @@ export function SpeedTypingBar({
                   ␣
                 </span>
               )}
-              <span style={{ color: glass.textMuted }}>{remainingPart}</span>
+              <span className="transition-colors duration-500" style={{ color: glass.textMuted }}>
+                {remainingPart}
+              </span>
             </div>
           );
         })}
@@ -180,11 +184,11 @@ export function SpeedTypingBar({
 
       {/* Smooth liquid progress hairline */}
       <div
-        className="mt-2.5 h-[2px] w-full overflow-hidden rounded-full"
+        className="mt-2.5 h-[2px] w-full overflow-hidden rounded-full transition-colors duration-500"
         style={{ backgroundColor: glass.border }}
       >
         <div
-          className="h-full rounded-full transition-all duration-150"
+          className="h-full rounded-full transition-[width,background-color] duration-300 ease-out"
           style={{
             width: `${Math.round(stats.progress * 100)}%`,
             backgroundColor: isFinished ? palette.line : palette.flower,
@@ -195,10 +199,10 @@ export function SpeedTypingBar({
       {/* Clean unboxed telemetry + next/new sentence control */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] tracking-[0.04em]">
         <div
-          className="flex flex-wrap items-center gap-2 tabular-nums"
+          className="flex flex-wrap items-center gap-2 tabular-nums transition-colors duration-500"
           style={{ color: glass.textMuted }}
         >
-          <span className="font-medium" style={{ color: glass.textPrimary }}>
+          <span className="font-medium transition-colors duration-500" style={{ color: glass.textPrimary }}>
             {stats.wpm} WPM
           </span>
           <span aria-hidden="true">·</span>

@@ -57,6 +57,12 @@ export interface RenderFrameOptions {
   perchesOut?: PerchPoint[];
   paintBackground?: boolean;
   disableAmbientBg?: boolean;
+  isPaletteTransitioning?: boolean;
+  backdropTransition?: {
+    from: GardenPalette;
+    to: GardenPalette;
+    progress: number;
+  };
 }
 
 interface ComputedStemGeometry {
@@ -73,15 +79,14 @@ interface ComputedStemGeometry {
   alpha: number;
 }
 
-/** Silky botanical pop-unfurl easing: crisp organic spring pop after vine completes */
+/** Silky botanical bloom unfurl easing: smooth velvety rise with delicate natural settle */
 function easeFluidBloom(t: number): number {
   const c = clamp(t, 0, 1);
   if (c <= 0) return 0;
   if (c >= 1) return 1;
-  // Multi-harmonic elastic bloom unfurl: silky rise, airy 1.15x open flare, and cushioned settle
-  const quint = 1 - Math.pow(1 - c, 4.6);
-  const pop = Math.sin(c * Math.PI * 1.18) * 0.15 * Math.pow(1 - c, 0.78);
-  return Math.max(0, quint + pop);
+  const quint = 1 - Math.pow(1 - c, 4.2);
+  const flare = Math.sin(c * Math.PI * 1.08) * 0.085 * Math.pow(1 - c, 0.85);
+  return Math.max(0, quint + flare);
 }
 
 interface PaletteMixCache {
@@ -210,8 +215,10 @@ function getPaletteMix(palette: GardenPalette): PaletteMixCache {
   return cached;
 }
 
+const ZERO_VEC: Vec2 = { x: 0, y: 0 };
+
 function boilJitter(boilEnabled: boolean, seed: number, now: number, amp: number): Vec2 {
-  if (!boilEnabled) return { x: 0, y: 0 };
+  if (!boilEnabled) return ZERO_VEC;
   const tick = Math.floor(now / 92);
   const h1 = Math.sin(seed * 12.9898 + tick * 78.233) * 43758.5453;
   const h2 = Math.sin(seed * 39.346 + tick * 19.191) * 28461.1234;
@@ -293,16 +300,16 @@ export function computeStemGeometry(
 
     if (letter.status === 'withering') {
       witherProgress = clamp((now - letter.witherAt) / WITHER_DURATION_MS, 0, 1);
-      // Poetic 3-phase wilt: flower curls, warms & droops first, then stem coils & retracts gracefully
-      const retract = easeInOutSine(clamp((witherProgress - 0.24) / 0.76, 0, 1));
+      // Calm, organic wilt: bloom softens and stem glides smoothly back into its root
+      const retract = easeInOutCubic(clamp((witherProgress - 0.14) / 0.86, 0, 1));
       growth = Math.max(0, growth * (1 - retract));
-      alpha = 1 - easeInOutSine(clamp((witherProgress - 0.58) / 0.42, 0, 1));
+      alpha = 1 - easeInOutCubic(clamp((witherProgress - 0.40) / 0.60, 0, 1));
     } else if (letter.status === 'clearing') {
       const cp = clamp((now - letter.clearAt) / CLEAR_DURATION_MS, 0, 1);
       witherProgress = cp;
-      const retract = easeInOutSine(clamp((cp - 0.20) / 0.80, 0, 1));
+      const retract = easeInOutCubic(clamp((cp - 0.14) / 0.86, 0, 1));
       growth = Math.max(0, growth * (1 - retract));
-      alpha = 1 - easeInOutSine(clamp((cp - 0.52) / 0.48, 0, 1));
+      alpha = 1 - easeInOutCubic(clamp((cp - 0.40) / 0.60, 0, 1));
     }
 
     if (stem.cut) {
@@ -376,12 +383,12 @@ export function computeStemGeometry(
   const unrollCurlX = (unroll * 0.22 + unrollArc * 0.09) * fontSize * unrollDir;
   const unrollCurlY = (unroll * 0.16 - unrollArc * 0.06) * fontSize;
 
-  // Rich organic gravity bend & inward coil during withering
+  // Calm natural gravity nod during withering (no abrupt bend or pop)
   const droopCurve = easeInOutCubic(witherProgress);
-  const droopY = droopCurve * fontSize * 0.48;
+  const droopY = droopCurve * fontSize * 0.24;
   const curlSide = stem.reachX >= 0 ? 1 : -1;
-  const droopX = droopCurve * curlSide * fontSize * 0.18;
-  const inwardCoil = Math.sin(witherProgress * Math.PI) * fontSize * 0.16 * -curlSide;
+  const droopX = droopCurve * curlSide * fontSize * 0.09;
+  const inwardCoil = Math.sin(witherProgress * Math.PI) * fontSize * 0.055 * -curlSide;
 
   const j1 = boilJitter(settings.boil, stem.boilSeed + 1, now, fontSize * 0.0045);
   const j2 = boilJitter(settings.boil, stem.boilSeed + 7, now, fontSize * 0.0065);
@@ -412,9 +419,9 @@ export function computeStemGeometry(
   const rawBloom = witherProgress > 0
     ? Math.min(liveRawBloom, clamp(growth * 1.35, 0, 1))
     : liveRawBloom;
-  // Keep bloom visible longer during withering so petal curl, color fade, and droop animate richly
+  // Smooth continuous petal closing as bloom wilts
   const bloomScale = witherProgress > 0
-    ? Math.max(0, rawBloom * (1 - easeInOutCubic(clamp((witherProgress - 0.22) / 0.78, 0, 1)) * 0.86))
+    ? Math.max(0, rawBloom * (1 - easeInOutCubic(clamp((witherProgress - 0.08) / 0.92, 0, 1)) * 0.84))
     : easeFluidBloom(rawBloom);
 
   return {
@@ -2743,18 +2750,37 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     perchesOut,
     paintBackground,
     disableAmbientBg,
+    isPaletteTransitioning,
+    backdropTransition,
   } = opts;
 
   const pMix = getPaletteMix(palette);
   const isLightBg = pMix.isLightBg;
 
   if (paintBackground) {
-    const cachedBg = getBackdropCanvas(width, height, palette, settings.glow, disableAmbientBg, pMix);
-    if (cachedBg) {
-      ctx.drawImage(cachedBg, 0, 0, width, height);
+    if (backdropTransition && backdropTransition.progress > 0.005 && backdropTransition.progress < 0.995) {
+      const fromMix = getPaletteMix(backdropTransition.from);
+      const toMix = getPaletteMix(backdropTransition.to);
+      const fromBg = getBackdropCanvas(width, height, backdropTransition.from, settings.glow, disableAmbientBg, fromMix);
+      const toBg = getBackdropCanvas(width, height, backdropTransition.to, settings.glow, disableAmbientBg, toMix);
+      if (fromBg && toBg) {
+        ctx.drawImage(fromBg, 0, 0, width, height);
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = prevAlpha * backdropTransition.progress;
+        ctx.drawImage(toBg, 0, 0, width, height);
+        ctx.globalAlpha = prevAlpha;
+      } else {
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, width, height);
+      }
     } else {
-      ctx.fillStyle = palette.bg;
-      ctx.fillRect(0, 0, width, height);
+      const cachedBg = getBackdropCanvas(width, height, palette, settings.glow, disableAmbientBg, pMix);
+      if (cachedBg) {
+        ctx.drawImage(cachedBg, 0, 0, width, height);
+      } else {
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, width, height);
+      }
     }
   } else {
     ctx.clearRect(0, 0, width, height);
@@ -2997,42 +3023,43 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         : 1 + Math.sin(now * 0.0022 + fl.id * 1.37) * 0.026 * fl.bloomProgress;
     const r = fl.radius * livingBreath * (1 + wavePulse * 0.26);
     const glowBoost = settings.glow + wavePulse * 0.75;
-    // Rich downward head-tilt & twist during withering
-    const witherTwist = fl.witherProgress * (fl.id % 2 === 0 ? 0.68 : -0.68);
-    const witherDropY = easeInOutCubic(fl.witherProgress) * fl.radius * 0.62;
+    // Gentle downward head-tilt during withering
+    const witherTwist = fl.witherProgress * (fl.id % 2 === 0 ? 0.24 : -0.24);
+    const witherDropY = easeInOutCubic(fl.witherProgress) * fl.radius * 0.26;
 
     ctx.save();
     ctx.globalAlpha = fl.alpha;
     ctx.translate(fl.tip.x, fl.tip.y + witherDropY);
     ctx.rotate(fl.angle + witherTwist);
 
-    // Crisp luminous twin pop-bloom halo + micro pollen burst dots right as flower opens
-    if (fl.bloomProgress > 0.04 && fl.bloomProgress < 0.84 && fl.witherProgress < 0.02 && !posterMotion) {
-      const popP = (fl.bloomProgress - 0.04) / 0.80;
+    // Subtle luminous unfurl halo as flower opens (trimmed cleanly on compact mobile screens)
+    if (fl.bloomProgress > 0.06 && fl.bloomProgress < 0.78 && fl.witherProgress < 0.02 && !posterMotion) {
+      const popP = (fl.bloomProgress - 0.06) / 0.72;
       const popFade = (1 - popP) * (1 - popP);
-      const ringR = r * (0.78 + easeOutQuart(popP) * 1.32);
+      const ringR = r * (0.82 + easeOutQuart(popP) * 1.05);
       ctx.beginPath();
       ctx.arc(0, 0, ringR, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(palette.line, popFade * (isLightBg ? 0.38 : 0.56));
-      ctx.lineWidth = Math.max(0.9, popFade * 2.0);
+      ctx.strokeStyle = rgba(palette.line, popFade * (isLightBg ? 0.28 : 0.42));
+      ctx.lineWidth = Math.max(0.8, popFade * 1.6);
       ctx.stroke();
 
-      if (popP < 0.65) {
-        const innerFade = (1 - popP / 0.65) * (1 - popP / 0.65);
+      if (!isCompactCanvas && popP < 0.62) {
+        const innerFade = (1 - popP / 0.62) * (1 - popP / 0.62);
         ctx.beginPath();
-        ctx.arc(0, 0, r * (0.52 + easeOutCubic(popP / 0.65) * 0.92), 0, Math.PI * 2);
-        ctx.strokeStyle = rgba(palette.flower, innerFade * (isLightBg ? 0.26 : 0.42));
-        ctx.lineWidth = Math.max(0.7, innerFade * 1.4);
+        ctx.arc(0, 0, r * (0.58 + easeOutCubic(popP / 0.62) * 0.74), 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(palette.flower, innerFade * (isLightBg ? 0.20 : 0.32));
+        ctx.lineWidth = Math.max(0.65, innerFade * 1.2);
         ctx.stroke();
       }
 
-      // 6 radiating golden micro-pollen burst droplets
-      ctx.fillStyle = rgba(palette.line, popFade * 0.82);
-      for (let pd = 0; pd < 6; pd++) {
-        const pa = (pd / 6) * Math.PI * 2 + fl.id * 0.8;
-        const pDist = ringR * (0.94 + (pd % 2) * 0.22);
+      // Delicate radiating micro-pollen droplets
+      const dotCount = isCompactCanvas ? 4 : 6;
+      ctx.fillStyle = rgba(palette.line, popFade * 0.68);
+      for (let pd = 0; pd < dotCount; pd++) {
+        const pa = (pd / dotCount) * Math.PI * 2 + fl.id * 0.8;
+        const pDist = ringR * (0.94 + (pd % 2) * 0.18);
         ctx.beginPath();
-        ctx.arc(Math.cos(pa) * pDist, Math.sin(pa) * pDist, Math.max(0.95, popFade * 2.25), 0, Math.PI * 2);
+        ctx.arc(Math.cos(pa) * pDist, Math.sin(pa) * pDist, Math.max(0.9, popFade * 1.9), 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -3048,7 +3075,7 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
 
     paintVariantGlow(ctx, fl.variant, r, palette, glowBoost, isLightBg, fl.witherProgress);
 
-    if (fl.bloomProgress >= 0.995 && fl.witherProgress <= 0.005 && r >= 6) {
+    if (!isPaletteTransitioning && fl.bloomProgress >= 0.995 && fl.witherProgress <= 0.005 && r >= 6) {
       const sprite = getFlowerHeadSprite(fl.variant, fl.baseRadius, fl.petalSeed, palette, isLightBg);
       if (sprite) {
         const sc = r / sprite.baseR;
@@ -3111,31 +3138,31 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       letterScaleX = 1;
       letterScaleY = 1;
     } else if (letter.status === 'active') {
-      const ep = clamp((now - letter.createdAt) / 310, 0, 1);
-      letterAlpha = easeOutCubic(ep);
-      const sc = 0.85 + 0.15 * easeOutBack(ep);
+      const ep = clamp((now - letter.createdAt) / 280, 0, 1);
+      const smoothEp = easeOutQuart(ep);
+      letterAlpha = smoothEp;
+      const sc = 0.93 + 0.07 * smoothEp;
       letterScaleX = sc;
       letterScaleY = sc;
+      witherDriftY = (1 - smoothEp) * fontSize * 0.04;
     } else if (letter.status === 'withering' || letter.status === 'clearing') {
       const dur = letter.status === 'withering' ? WITHER_DURATION_MS : CLEAR_DURATION_MS;
       const startAt = letter.status === 'withering' ? letter.witherAt : letter.clearAt;
       witherProgress = clamp((now - startAt) / dur, 0, 1);
 
       if (witherProgress > 0) {
-        // Ultra-fluid wind-exhale motion: smooth sine/cubic arc, zero jitter or shake
-        const smoothFlow = easeInOutSine(witherProgress);
-        const softSettle = easeInOutCubic(witherProgress);
-        const fadeP = clamp((witherProgress - 0.16) / 0.84, 0, 1);
+        // Calm, continuous natural fade & gentle downward settle (zero popup, zero bounce, zero ghost echo)
+        const wEase = easeInOutCubic(witherProgress);
+        const fadeP = clamp((witherProgress - 0.05) / 0.95, 0, 1);
         const breezeDir = letter.id % 2 === 0 ? 1 : -1;
 
-        letterAlpha = Math.max(0, 1 - easeInOutSine(fadeP));
-        letterScaleX = 1 - smoothFlow * 0.14;
-        letterScaleY = 1 - softSettle * 0.18;
-        // Graceful breeze sweep: slight buoyant lift before drifting gently downward & across
-        witherDriftX = smoothFlow * breezeDir * fontSize * 0.11;
-        witherDriftY = (softSettle * 0.18 - Math.sin(witherProgress * Math.PI) * 0.035) * fontSize;
-        witherTilt = smoothFlow * breezeDir * 0.095;
-        witherSkewX = smoothFlow * breezeDir * 0.13;
+        letterAlpha = Math.max(0, 1 - easeOutCubic(fadeP));
+        letterScaleX = 1 - wEase * 0.07;
+        letterScaleY = 1 - wEase * 0.09;
+        witherDriftX = wEase * breezeDir * fontSize * 0.035;
+        witherDriftY = wEase * fontSize * 0.085;
+        witherTilt = wEase * breezeDir * 0.038;
+        witherSkewX = 0;
       }
     }
 
@@ -3146,33 +3173,10 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     const cx = drawX + letter.width * 0.5;
     const cy = drawY - fontSize * 0.34;
 
-    // Warm smooth desiccation tint as ink dissolves into petal-warm mist
+    // Gentle warm desiccation tint as the letter fades out
     const driedTextColor = witherProgress > 0.01
-      ? mixHex(palette.text, isLightBg ? '#7E6B5B' : palette.line, clamp(easeInOutSine(witherProgress) * 0.68, 0, 0.68))
+      ? mixHex(palette.text, isLightBg ? '#7E6B5B' : palette.line, clamp(easeInOutSine(witherProgress) * 0.52, 0, 0.52))
       : palette.text;
-
-    // Twin silky rising mist echoes dissolving smoothly upward on a calm breeze
-    if (witherProgress > 0.04 && witherProgress < 0.96) {
-      const mistBell = Math.sin(witherProgress * Math.PI);
-      const breezeDir = letter.id % 2 === 0 ? 1 : -1;
-      for (let m = 0; m < 2; m++) {
-        const layerT = clamp(witherProgress + m * 0.09, 0, 1);
-        const lift = easeOutCubic(layerT) * fontSize * (m === 0 ? 0.18 : 0.32);
-        const sway = easeInOutSine(layerT) * breezeDir * fontSize * (m === 0 ? 0.05 : 0.10);
-        const echoAlpha = mistBell * (m === 0 ? 0.24 : 0.12) * Math.max(0.25, letterAlpha);
-        if (echoAlpha <= 0.008) continue;
-        ctx.save();
-        ctx.globalAlpha = echoAlpha;
-        ctx.translate(cx + sway, cy - lift);
-        ctx.rotate(witherTilt * (m === 0 ? 0.45 : 0.2));
-        const sc = 1 + layerT * (m === 0 ? 0.06 : 0.13);
-        ctx.scale(sc, sc);
-        ctx.translate(-cx, -cy);
-        ctx.fillStyle = driedTextColor;
-        ctx.fillText(letter.char, drawX, drawY);
-        ctx.restore();
-      }
-    }
 
     ctx.save();
     ctx.globalAlpha = letterAlpha;

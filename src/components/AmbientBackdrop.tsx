@@ -1,4 +1,5 @@
 import { memo, useMemo } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { mixHex, rgba, type GardenPalette, type GlassThemeTokens } from '../engine/palettes';
 
 interface AmbientBackdropProps {
@@ -46,38 +47,50 @@ export const AmbientBackdrop = memo(function AmbientBackdrop({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 overflow-hidden transition-colors duration-700"
-      style={{ backgroundColor: palette.bg }}
+      className="pointer-events-none fixed inset-0 overflow-hidden"
+      style={{
+        backgroundColor: palette.bg,
+        transition: 'background-color 580ms cubic-bezier(0.22, 1, 0.36, 1)',
+      }}
     >
-      {layers && (
-        <>
-          {/* Rich yet ultra-fast single-layer chromatic mix on mobile for silky 60fps */}
-          <div
-            className="absolute inset-0 sm:hidden"
-            style={{ backgroundImage: layers.mobileBg }}
-          />
+      <AnimatePresence initial={false}>
+        {layers && (
+          <motion.div
+            key={palette.id}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute inset-0 will-change-[opacity]"
+          >
+            {/* Rich yet ultra-fast single-layer chromatic mix on mobile for silky 60fps */}
+            <div
+              className="absolute inset-0 sm:hidden"
+              style={{ backgroundImage: layers.mobileBg }}
+            />
 
-          {/* Multi-layered fluid chromatic color-mixing aura on tablet & desktop (GPU-fast, zero blend-mode stall) */}
-          <div className="hidden sm:block">
-            <div
-              className="animate-aura-a absolute -top-[18vw] -left-[12vw] h-[72vw] w-[72vw] rounded-full transition-opacity duration-700 will-change-transform"
-              style={{ background: layers.auraA }}
-            />
-            <div
-              className="animate-aura-b absolute -right-[12vw] -bottom-[20vw] h-[70vw] w-[70vw] rounded-full transition-opacity duration-700 will-change-transform"
-              style={{ background: layers.auraB }}
-            />
-            <div
-              className="animate-aura-c absolute top-[12%] left-[16%] h-[68vh] w-[68vw] rounded-full transition-opacity duration-700 will-change-transform"
-              style={{ background: layers.auraC }}
-            />
-            <div
-              className="absolute inset-0 transition-opacity duration-700"
-              style={{ backgroundImage: layers.rimBg }}
-            />
-          </div>
-        </>
-      )}
+            {/* Multi-layered fluid chromatic color-mixing aura on tablet & desktop (GPU-fast, zero blend-mode stall) */}
+            <div className="hidden sm:block">
+              <div
+                className="animate-aura-a absolute -top-[18vw] -left-[12vw] h-[72vw] w-[72vw] rounded-full will-change-transform"
+                style={{ background: layers.auraA }}
+              />
+              <div
+                className="animate-aura-b absolute -right-[12vw] -bottom-[20vw] h-[70vw] w-[70vw] rounded-full will-change-transform"
+                style={{ background: layers.auraB }}
+              />
+              <div
+                className="animate-aura-c absolute top-[12%] left-[16%] h-[68vh] w-[68vw] rounded-full will-change-transform"
+                style={{ background: layers.auraC }}
+              />
+              <div
+                className="absolute inset-0"
+                style={{ backgroundImage: layers.rimBg }}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 });

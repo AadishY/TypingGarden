@@ -9,6 +9,7 @@ import {
   getCanvasFont,
   getGlassTheme,
   hexToRgb,
+  interpolatePalette,
   mixHex,
   relativeLuminance,
   rgba,
@@ -664,4 +665,36 @@ test('memoized color, luminance, and canvas font helpers preserve exact results 
   assert.equal(f1, f2);
   assert.ok(f1.includes('120px'));
   assert.ok(getCanvasFont(96, 'playfair', true).startsWith('italic '));
+});
+
+test('palette interpolation morphs all 6 color channels smoothly and wither particles settle without popping upward', () => {
+  const from = PALETTES.find((p) => p.id === 'rose-noir')!;
+  const to = PALETTES.find((p) => p.id === 'paper')!;
+  assert.ok(from && to);
+
+  assert.equal(interpolatePalette(from, to, 0), from);
+  assert.equal(interpolatePalette(from, to, -0.2), from);
+  assert.equal(interpolatePalette(from, to, 1), to);
+  assert.equal(interpolatePalette(from, to, 1.4), to);
+
+  const mid = interpolatePalette(from, to, 0.5);
+  assert.equal(mid.id, `${from.id}->${to.id}`);
+  assert.equal(mid.bg, mixHex(from.bg, to.bg, 0.5));
+  assert.equal(mid.text, mixHex(from.text, to.text, 0.5));
+  assert.equal(mid.stem, mixHex(from.stem, to.stem, 0.5));
+  assert.equal(mid.vein, mixHex(from.vein, to.vein, 0.5));
+  assert.equal(mid.flower, mixHex(from.flower, to.flower, 0.5));
+  assert.equal(mid.flowerDeep, mixHex(from.flowerDeep, to.flowerDeep, 0.5));
+  assert.equal(mid.line, mixHex(from.line, to.line, 0.5));
+
+  // Verify calm wither particles settle downward (vy >= 0) instead of popping upward
+  let state = createInitialGardenState();
+  state = addLetterToGarden(state, 'a', fallbackAnchorsForChar('a'), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  const letter = { ...state.letters[0], x: 320, y: 360, width: 80 };
+  const particles = createTextWitherParticles(letter, 130, '#FFFFFF', '#FFC2B8', 'solid', 14);
+  assert.equal(particles.length, 14);
+  assert.ok(
+    particles.every((p) => p.vy >= 0 && p.vy <= 0.6),
+    'wither particles should drift softly downward without upward popup burst'
+  );
 });

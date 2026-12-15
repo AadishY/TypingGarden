@@ -55,18 +55,19 @@
 }
 
 @layer components {
-  /* Clean Sheer Frosted Glass optical surface */
+  /* Clean Sheer Frosted Glass optical surface with synchronized theme morph transitions */
   .liquid-glass {
-    backdrop-filter: blur(15px) saturate(160%);
-    -webkit-backdrop-filter: blur(15px) saturate(160%);
+    backdrop-filter: blur(15px) saturate(165%);
+    -webkit-backdrop-filter: blur(15px) saturate(165%);
     box-shadow:
       0 14px 36px -14px rgba(0, 0, 0, 0.28),
       inset 0 1px 0 0 var(--glass-highlight, rgba(255, 255, 255, 0.24)),
       inset 0 -1px 0 0 var(--glass-edge, rgba(255, 255, 255, 0.06));
     transition:
-      background-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      background-color 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.52s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .liquid-glass::before {
@@ -88,9 +89,10 @@
     position: relative;
     transition:
       transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
-      background-color 0.22s ease,
-      border-color 0.22s ease,
-      color 0.22s ease,
+      background-color 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.38s cubic-bezier(0.22, 1, 0.36, 1),
       filter 0.18s ease;
   }
 
@@ -100,7 +102,36 @@
   }
 
   .liquid-glass-button:active:not(:disabled) {
-    transform: scale(0.96);
+    transform: scale(0.965);
+  }
+
+  .liquid-glass-button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  /* Refined translucent thin scrollbar for drawers & Poster panel */
+  .tg-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(160, 160, 168, 0.28) transparent;
+  }
+
+  .tg-scroll::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  .tg-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .tg-scroll::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(160, 160, 168, 0.28);
+  }
+
+  .tg-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(160, 160, 168, 0.45);
   }
 }
 
@@ -133,14 +164,17 @@
 
 .animate-aura-a {
   animation: aura-drift-a 16s ease-in-out infinite;
+  will-change: transform;
 }
 
 .animate-aura-b {
   animation: aura-drift-b 20s ease-in-out infinite;
+  will-change: transform;
 }
 
 .animate-aura-c {
   animation: aura-drift-c 24s ease-in-out infinite;
+  will-change: transform;
 }
 
 input[type='range'].tg-slider {
@@ -153,6 +187,7 @@ input[type='range'].tg-slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
   background: var(--slider-track, rgba(255, 255, 255, 0.16));
+  transition: background-color 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 input[type='range'].tg-slider::-webkit-slider-thumb {
@@ -164,7 +199,9 @@ input[type='range'].tg-slider::-webkit-slider-thumb {
   background: var(--slider-thumb, #ffffff);
   margin-top: -5px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-  transition: transform 0.15s ease;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 input[type='range'].tg-slider::-webkit-slider-thumb:hover {
@@ -182,6 +219,7 @@ input[type='range'].tg-slider::-webkit-slider-thumb:hover {
   .animate-aura-b,
   .animate-aura-c {
     animation: none;
+    will-change: auto;
   }
 
   input[type='range'].tg-slider::-webkit-slider-thumb {
@@ -196,5 +234,6 @@ input[type='range'].tg-slider::-webkit-slider-thumb:hover {
   .animate-aura-b,
   .animate-aura-c {
     animation: none;
+    will-change: auto;
   }
 }

@@ -1154,17 +1154,17 @@ export function createTextWitherParticles(
         : 'ink';
 
     particles.push({
-      x: baseX + u * w + (rng() - 0.5) * fontSize * 0.08,
-      y: baseY + v * fontSize + (rng() - 0.5) * fontSize * 0.08,
-      vx: (rng() - 0.42) * 1.45,
-      vy: -0.95 - rng() * 1.35,
-      size: clamp(fontSize * (0.022 + rng() * 0.036), 2.4, 7.2),
-      aspect: kind === 'shard' ? 1.8 + rng() * 1.1 : 1.15 + rng() * 0.85,
+      x: baseX + u * w + (rng() - 0.5) * fontSize * 0.07,
+      y: baseY + v * fontSize + (rng() - 0.5) * fontSize * 0.07,
+      vx: (rng() - 0.5) * 0.55,
+      vy: 0.06 + rng() * 0.36,
+      size: clamp(fontSize * (0.015 + rng() * 0.022), 1.8, 4.4),
+      aspect: kind === 'shard' ? 1.65 + rng() * 0.9 : 1.1 + rng() * 0.65,
       rot: rng() * Math.PI * 2,
-      vRot: (rng() - 0.5) * 0.12,
-      alpha: 0.72 + rng() * 0.25,
+      vRot: (rng() - 0.5) * 0.07,
+      alpha: 0.46 + rng() * 0.24,
       life: 0,
-      maxLife: 52 + rng() * 44,
+      maxLife: 48 + rng() * 34,
       color: textColor,
       accentColor,
       kind,
@@ -1175,8 +1175,8 @@ export function createTextWitherParticles(
   return particles;
 }
 
-export const WITHER_DURATION_MS = 1080;
-export const CLEAR_DURATION_MS = 960;
+export const WITHER_DURATION_MS = 820;
+export const CLEAR_DURATION_MS = 820;
 
 export function pruneFinishedLetters(state: GardenState, now: number): GardenState {
   let changed = false;

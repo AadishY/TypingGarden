@@ -43,6 +43,7 @@ import {
   type GardenPalette,
   type ResolvedFlowerVariant,
   getCanvasFont,
+  interpolatePalette,
 } from '../engine/palettes';
 
 const SENTINEL = '\u200b';
@@ -97,6 +98,13 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const active = (mode === 'type' || mode === 'speed') && !paused;
 
     const paletteRef = useRef(palette);
+    const displayPaletteRef = useRef(palette);
+    const paletteTransitionRef = useRef<{
+      from: GardenPalette;
+      to: GardenPalette;
+      startAt: number;
+      durationMs: number;
+    } | null>(null);
     const settingsRef = useRef(settings);
     const modeRef = useRef(mode);
     const speedSentenceRef = useRef(speedSentence);
@@ -105,6 +113,14 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const onTextChangeRef = useRef(onTextChange);
     const onReadyRef = useRef(onReady);
 
+    if (paletteRef.current.id !== palette.id) {
+      paletteTransitionRef.current = {
+        from: displayPaletteRef.current,
+        to: palette,
+        startAt: typeof performance !== 'undefined' ? performance.now() : 0,
+        durationMs: 560,
+      };
+    }
     paletteRef.current = palette;
     settingsRef.current = settings;
     modeRef.current = mode;
@@ -198,6 +214,14 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       targetFontSizeRef.current = res.fontSize;
       if (snapFont || stateRef.current.letters.length <= 1) {
         fontSizeRef.current = res.fontSize;
+        if (snapFont) {
+          for (const letter of stateRef.current.letters) {
+            if (letter.layoutInitialized) {
+              letter.x = letter.targetX;
+              letter.y = letter.targetY;
+            }
+          }
+        }
       }
     };
 
@@ -205,7 +229,6 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       const letter = stateRef.current.letters[letterIdx];
       if (!letter || letter.char === ' ') return;
       const now = performance.now();
-      const pal = paletteRef.current;
       const fs = fontSizeRef.current;
 
       for (const stem of letter.stems) {
@@ -220,35 +243,35 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         const tip = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, Math.max(0.2, geom.growth));
         for (let k = 0; k < countPerStem; k++) {
           petalsRef.current.push({
-            x: tip.x + (Math.random() - 0.5) * fs * 0.12,
-            y: tip.y + (Math.random() - 0.5) * fs * 0.12,
-            vx: (Math.random() - 0.5) * 2.0,
-            vy: -0.75 - Math.random() * 1.25,
-            size: Math.max(5.5, stem.flowerSize * fs * (0.40 + Math.random() * 0.22)),
+            x: tip.x + (Math.random() - 0.5) * fs * 0.10,
+            y: tip.y + (Math.random() - 0.5) * fs * 0.08,
+            vx: (Math.random() - 0.5) * 0.85,
+            vy: 0.14 + Math.random() * 0.44,
+            size: Math.max(5.0, stem.flowerSize * fs * (0.36 + Math.random() * 0.18)),
             rot: Math.random() * Math.PI * 2,
-            vRot: (Math.random() - 0.5) * 0.075,
+            vRot: (Math.random() - 0.5) * 0.055,
             flip: Math.random() * Math.PI,
-            vFlip: 0.055 + Math.random() * 0.075,
-            alpha: 0.96,
+            vFlip: 0.045 + Math.random() * 0.055,
+            alpha: 0.88,
             life: 0,
-            maxLife: 96 + Math.random() * 62,
-            color: pal.flower,
-            lineColor: pal.line,
+            maxLife: 86 + Math.random() * 48,
+            color: displayPaletteRef.current.flower,
+            lineColor: displayPaletteRef.current.line,
           });
         }
       }
 
-      // Emit peeling ink-ash / crystal-glass fragments directly from the withering letterform
+      // Emit delicate settling dust/shards gently from the withering letterform (no abrupt burst)
       const ash = createTextWitherParticles(
         letter,
         fs,
-        pal.text,
-        pal.line,
+        displayPaletteRef.current.text,
+        displayPaletteRef.current.line,
         settingsRef.current.textStyle,
-        countPerStem >= 3 ? 11 : 7
+        countPerStem >= 3 ? 8 : 5
       );
       witherAshRef.current.push(...ash);
-      const ashCap = sizeRef.current.w < 640 ? 120 : 260;
+      const ashCap = sizeRef.current.w < 640 ? 96 : 200;
       if (witherAshRef.current.length > ashCap) {
         witherAshRef.current = witherAshRef.current.slice(-ashCap);
       }
@@ -392,7 +415,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         }
       }
       if (idx !== -1 && stateRef.current.letters[idx].char !== ' ') {
-        emitPetalsFromLetter(idx, 3);
+        emitPetalsFromLetter(idx, 2);
       }
 
       const { state } = witherLastLetter(stateRef.current, now);
@@ -402,23 +425,23 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     };
 
     const witherAllStampedFlowers = (now: number) => {
-      const pal = paletteRef.current;
+      const pal = displayPaletteRef.current;
       stampedFlowersRef.current = stampedFlowersRef.current.map((sf, idx) => {
         if (sf.status !== 'active') return sf;
-        for (let k = 0; k < 3; k++) {
+        for (let k = 0; k < 2; k++) {
           petalsRef.current.push({
-            x: sf.x + (Math.random() - 0.5) * sf.size * 0.7,
-            y: sf.y + (Math.random() - 0.5) * sf.size * 0.7,
-            vx: (Math.random() - 0.5) * 1.9,
-            vy: -0.6 - Math.random() * 1.1,
-            size: Math.max(5, sf.size * (0.42 + Math.random() * 0.2)),
+            x: sf.x + (Math.random() - 0.5) * sf.size * 0.6,
+            y: sf.y + (Math.random() - 0.5) * sf.size * 0.5,
+            vx: (Math.random() - 0.5) * 0.9,
+            vy: 0.14 + Math.random() * 0.45,
+            size: Math.max(5, sf.size * (0.38 + Math.random() * 0.18)),
             rot: Math.random() * Math.PI * 2,
-            vRot: (Math.random() - 0.5) * 0.08,
+            vRot: (Math.random() - 0.5) * 0.06,
             flip: Math.random() * Math.PI,
-            vFlip: 0.06 + Math.random() * 0.07,
-            alpha: 0.95,
+            vFlip: 0.05 + Math.random() * 0.055,
+            alpha: 0.9,
             life: 0,
-            maxLife: 105 + Math.random() * 55,
+            maxLife: 92 + Math.random() * 48,
             color: pal.flower,
             lineColor: pal.line,
           });
@@ -703,8 +726,8 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       };
 
       handleResize();
-      window.addEventListener('resize', handleResize);
-      window.visualViewport?.addEventListener('resize', handleResize);
+      window.addEventListener('resize', handleResize, { passive: true });
+      window.visualViewport?.addEventListener('resize', handleResize, { passive: true });
 
       // Wait briefly for the display font before blooming the opening specimen so there is zero font-swap jump
       const demoTimers: number[] = [];
@@ -800,7 +823,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             phase: Math.random() * Math.PI * 2,
             life: 0,
             maxLife: 56 + Math.random() * 38,
-            color: Math.random() < 0.55 ? paletteRef.current.line : paletteRef.current.flower,
+            color:
+              Math.random() < 0.55
+                ? displayPaletteRef.current.line
+                : displayPaletteRef.current.flower,
           });
         }
       };
@@ -814,9 +840,9 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       };
 
       window.addEventListener('keydown', onKeyDown);
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onPointerUp);
-      document.addEventListener('pointerleave', onPointerLeave);
+      window.addEventListener('pointermove', onPointerMove, { passive: true });
+      window.addEventListener('pointerup', onPointerUp, { passive: true });
+      document.addEventListener('pointerleave', onPointerLeave, { passive: true });
 
       let rafId = 0;
       let yieldTimer = 0;
@@ -824,20 +850,20 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       let loopScheduled = false;
       let prevTime = performance.now();
 
-      const scheduleNext = (turnaroundMs: number) => {
+      const scheduleNext = (renderMs: number) => {
         if (disposed || !activeRef.current || document.hidden) {
           loopScheduled = false;
           return;
         }
         loopScheduled = true;
-        if (turnaroundMs > 28) {
+        if (renderMs > 22) {
           yieldTimer = window.setTimeout(() => {
             if (!disposed && activeRef.current && !document.hidden) {
               rafId = requestAnimationFrame(tick);
             } else {
               loopScheduled = false;
             }
-          }, Math.min(80, Math.round(turnaroundMs * 0.65)));
+          }, Math.min(64, Math.round(renderMs * 0.55)));
         } else {
           rafId = requestAnimationFrame(tick);
         }
@@ -981,10 +1007,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             maxLife: 120 + Math.random() * 85,
             color:
               Math.random() < 0.58
-                ? paletteRef.current.line
+                ? displayPaletteRef.current.line
                 : Math.random() < 0.72
-                  ? paletteRef.current.flower
-                  : paletteRef.current.stem,
+                  ? displayPaletteRef.current.flower
+                  : displayPaletteRef.current.stem,
           });
         }
 
@@ -1093,6 +1119,24 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         }
         bflies.length = bw;
 
+        // Smoothly interpolate theme colors across the entire botanical canvas
+        let isPaletteTransitioning = false;
+        const tr = paletteTransitionRef.current;
+        if (tr) {
+          const rawT = Math.max(0, Math.min(1, (now - tr.startAt) / tr.durationMs));
+          if (rawT >= 1) {
+            displayPaletteRef.current = tr.to;
+            paletteTransitionRef.current = null;
+          } else {
+            const easeT = 1 - Math.pow(1 - rawT, 3);
+            displayPaletteRef.current = interpolatePalette(tr.from, tr.to, easeT);
+            isPaletteTransitioning = true;
+          }
+        } else {
+          displayPaletteRef.current = paletteRef.current;
+        }
+
+        const frameStart = performance.now();
         renderGardenFrame({
           ctx,
           width: viewW,
@@ -1100,7 +1144,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           now,
           fontSize: fontSizeRef.current,
           letters: stateRef.current.letters,
-          palette: paletteRef.current,
+          palette: displayPaletteRef.current,
           settings: settingsRef.current,
           pointer: smoothPointerRef.current,
           petals,
@@ -1112,9 +1156,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           celebrateAt: celebrateAtRef.current,
           perchesOut: perchesRef.current,
           paintBackground: false,
+          isPaletteTransitioning,
         });
 
-        scheduleNext(Math.max(turnaroundMs, performance.now() - now));
+        scheduleNext(performance.now() - frameStart);
       };
 
       if (activeRef.current && !document.hidden) {
@@ -1140,9 +1185,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       };
     }, []);
 
-    // Resume animation loop cleanly whenever canvas becomes active again
+    // Resume animation loop and resnap layout cleanly whenever canvas becomes active again
     useEffect(() => {
       if (active) {
+        runLayout(true);
         wakeLoopRef.current?.();
       }
     }, [active]);
@@ -1202,8 +1248,12 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         data-word-count={metrics.wordCount}
         data-stamped-count={metrics.stampedCount}
         data-demo={metrics.isDemo ? 'true' : 'false'}
-        className="fixed inset-0 cursor-text touch-manipulation"
-        style={{ display: active ? 'block' : 'none' }}
+        className="fixed inset-0 cursor-text touch-manipulation transition-opacity duration-200 ease-out"
+        style={{
+          opacity: active ? 1 : 0,
+          visibility: active ? 'visible' : 'hidden',
+          pointerEvents: active ? 'auto' : 'none',
+        }}
         onClick={handleCanvasClick}
         onDoubleClick={handleCanvasDoubleClick}
         onPointerUp={handleStagePointerUp}
@@ -1218,13 +1268,13 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
             <div className="text-center">
               <p
-                className="font-display text-3xl font-bold tracking-tight transition-opacity duration-500 sm:text-5xl"
+                className="font-display text-3xl font-bold tracking-tight transition-[color,opacity] duration-500 sm:text-5xl"
                 style={{ color: palette.text, opacity: 0.22 }}
               >
                 type to grow
               </p>
               <p
-                className="mt-3 text-xs tracking-[0.06em]"
+                className="mt-3 text-xs tracking-[0.06em] transition-[color,opacity] duration-500"
                 style={{ color: palette.text, opacity: 0.42 }}
               >
                 space cuts · backspace withers · enter clears
@@ -1236,7 +1286,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         {metrics.activeLetterCount === 0 && mode === 'speed' && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 pt-24">
             <p
-              className="font-display text-2xl font-bold tracking-tight sm:text-4xl"
+              className="font-display text-2xl font-bold tracking-tight transition-[color,opacity] duration-500 sm:text-4xl"
               style={{ color: palette.text, opacity: 0.18 }}
             >
               start typing the sentence above

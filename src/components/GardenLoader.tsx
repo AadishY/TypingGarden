@@ -134,7 +134,7 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
       const vv = window.visualViewport;
       const nextW = Math.max(1, vv ? Math.round(vv.width) : window.innerWidth);
       const nextH = Math.max(1, vv ? Math.round(vv.height) : window.innerHeight);
-      const dpr = nextW < 640 ? Math.min(1.65, window.devicePixelRatio || 1) : Math.min(2, window.devicePixelRatio || 1);
+      const dpr = nextW < 640 ? Math.min(1.5, window.devicePixelRatio || 1) : Math.min(2, window.devicePixelRatio || 1);
       if (nextW === lastW && nextH === lastH && dpr === lastDpr) return;
       lastW = nextW;
       lastH = nextH;
@@ -148,7 +148,7 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
     };
 
     handleResize();
-    window.addEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize, { passive: true });
 
     const clearCycleTimers = () => {
       cycleTimers.forEach((id) => window.clearTimeout(id));
@@ -236,8 +236,8 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
               petals.push({
                 x: tip.x + (Math.random() - 0.5) * fontSize * 0.10,
                 y: tip.y + (Math.random() - 0.5) * fontSize * 0.10,
-                vx: (Math.random() - 0.4) * 1.4,
-                vy: -0.6 - Math.random() * 0.9,
+                vx: (Math.random() - 0.5) * 0.85,
+                vy: 0.14 + Math.random() * 0.42,
                 size: Math.max(5, stem.flowerSize * fontSize * 0.42),
                 rot: Math.random() * Math.PI * 2,
                 vRot: (Math.random() - 0.5) * 0.06,
@@ -379,6 +379,7 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
         };
       }
 
+      const frameStart = performance.now();
       renderGardenFrame({
         ctx,
         width,
@@ -399,11 +400,11 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
         disableAmbientBg: true,
       });
 
-      const frameMs = Math.max(turnaroundMs, performance.now() - now);
-      if (frameMs > 28) {
+      const renderMs = performance.now() - frameStart;
+      if (renderMs > 22) {
         yieldTimer = window.setTimeout(() => {
           if (!disposed) rafId = requestAnimationFrame(tick);
-        }, Math.min(90, Math.round(frameMs * 0.75)));
+        }, Math.min(60, Math.round(renderMs * 0.55)));
       } else {
         rafId = requestAnimationFrame(tick);
       }

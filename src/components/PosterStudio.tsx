@@ -35,6 +35,7 @@ import {
   type MotionPreset,
   type TextRenderStyle,
   getCanvasFont,
+  interpolatePalette,
 } from '../engine/palettes';
 
 interface PosterStudioProps {
@@ -81,9 +82,25 @@ export function PosterStudio({
   const activePreset = MOTION_PRESETS.find((p) => p.id === presetId) ?? MOTION_PRESETS[0];
 
   const paletteRef = useRef(palette);
+  const displayPaletteRef = useRef(palette);
+  const paletteTransitionRef = useRef<{
+    from: GardenPalette;
+    to: GardenPalette;
+    startAt: number;
+    durationMs: number;
+  } | null>(null);
   const settingsRef = useRef(settings);
   const presetRef = useRef(activePreset);
   const busyRef = useRef(false);
+
+  if (paletteRef.current.id !== palette.id) {
+    paletteTransitionRef.current = {
+      from: displayPaletteRef.current,
+      to: palette,
+      startAt: typeof performance !== 'undefined' ? performance.now() : 0,
+      durationMs: 560,
+    };
+  }
   paletteRef.current = palette;
   settingsRef.current = settings;
   presetRef.current = activePreset;
@@ -251,6 +268,28 @@ export function PosterStudio({
       });
     }
 
+    const pal = collectPerches ? displayPaletteRef.current : paletteRef.current;
+    let isPaletteTransitioning = false;
+    let backdropTransition: { from: GardenPalette; to: GardenPalette; progress: number } | undefined;
+    if (collectPerches) {
+      const tr = paletteTransitionRef.current;
+      if (tr) {
+        const rawT = Math.max(0, Math.min(1, (now - tr.startAt) / tr.durationMs));
+        if (rawT >= 1) {
+          displayPaletteRef.current = tr.to;
+          paletteTransitionRef.current = null;
+        } else {
+          const easeT = 1 - Math.pow(1 - rawT, 3);
+          displayPaletteRef.current = interpolatePalette(tr.from, tr.to, easeT);
+          isPaletteTransitioning = true;
+          backdropTransition = { from: tr.from, to: tr.to, progress: easeT };
+        }
+      } else {
+        displayPaletteRef.current = paletteRef.current;
+      }
+    }
+    const renderPalette = collectPerches ? displayPaletteRef.current : pal;
+
     renderGardenFrame({
       ctx: targetCtx,
       width: 1080,
@@ -258,7 +297,7 @@ export function PosterStudio({
       now,
       fontSize: fontSizeRef.current,
       letters: lettersRef.current,
-      palette: paletteRef.current,
+      palette: renderPalette,
       settings: settingsRef.current,
       pointer: null,
       petals: loopPetals,
@@ -272,6 +311,8 @@ export function PosterStudio({
       },
       perchesOut: collectPerches ? perchesRef.current : undefined,
       paintBackground: true,
+      isPaletteTransitioning,
+      backdropTransition,
     });
 
     targetCtx.restore();
@@ -293,14 +334,13 @@ export function PosterStudio({
       }
     };
     syncPreviewResolution();
-    window.addEventListener('resize', syncPreviewResolution);
+    window.addEventListener('resize', syncPreviewResolution, { passive: true });
 
     let rafId = 0;
     let yieldTimer = 0;
     let disposed = false;
     let scheduled = true;
     const startT = performance.now();
-    let prevT = startT;
 
     const loop = (now: number) => {
       if (disposed) return;
@@ -308,8 +348,6 @@ export function PosterStudio({
         scheduled = false;
         return;
       }
-      const turnaroundMs = now - prevT;
-      prevT = now;
       if (busyRef.current) {
         yieldTimer = window.setTimeout(() => {
           if (!disposed && !document.hidden) rafId = requestAnimationFrame(loop);
@@ -320,13 +358,15 @@ export function PosterStudio({
       const preset = presetRef.current;
       const phase = ((now - startT) % preset.durationMs) / preset.durationMs;
 
+      const frameStart = performance.now();
       renderPosterPhase(ctx, previewSizeRef.current, phase, now, preset, true);
+      const renderMs = performance.now() - frameStart;
 
-      if (turnaroundMs > 28) {
+      if (renderMs > 22) {
         yieldTimer = window.setTimeout(() => {
           if (!disposed && !document.hidden) rafId = requestAnimationFrame(loop);
           else scheduled = false;
-        }, 36);
+        }, Math.min(54, Math.round(renderMs * 0.55)));
       } else {
         rafId = requestAnimationFrame(loop);
       }
@@ -335,7 +375,6 @@ export function PosterStudio({
     const onVisibilityChange = () => {
       if (!document.hidden && !scheduled && !disposed) {
         scheduled = true;
-        prevT = performance.now();
         rafId = requestAnimationFrame(loop);
       }
     };
@@ -600,21 +639,20 @@ export function PosterStudio({
 
   return (
     <motion.section
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.28 }}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0, transition: { duration: 0.28, ease: [0.22, 1, 0.36, 1] } }}
+      exit={{ opacity: 0, transition: { duration: 0.14, ease: [0.22, 1, 0.36, 1] } }}
       aria-label="Poster studio"
       className="fixed inset-0 z-20 flex h-[100dvh] flex-col overflow-y-auto overscroll-contain md:grid md:grid-cols-[minmax(300px,356px)_minmax(0,1fr)] md:overflow-hidden"
     >
       {/* Left Liquid Glass Control Panel */}
       <aside
-        className="order-2 flex flex-col gap-5 border-t p-5 pb-10 backdrop-blur-md md:order-1 md:h-full md:gap-6 md:overflow-y-auto md:overscroll-contain md:border-t-0 md:border-r md:p-6 md:pt-16 md:pb-6 md:backdrop-blur-2xl"
+        className="tg-scroll order-2 flex flex-col gap-5 border-t p-5 pb-10 backdrop-blur-md transition-[background-color,border-color,color] duration-500 ease-out md:order-1 md:h-full md:gap-6 md:overflow-y-auto md:overscroll-contain md:border-t-0 md:border-r md:p-6 md:pt-16 md:pb-6 md:backdrop-blur-2xl"
         style={panelVars}
       >
         <div>
           <h1 className="font-display text-3xl font-bold tracking-tight">Poster</h1>
-          <p className="mt-1 text-xs tracking-[0.04em]" style={{ color: glass.textMuted }}>
+          <p className="mt-1 text-xs tracking-[0.04em] transition-colors duration-500" style={{ color: glass.textMuted }}>
             1080 × 1080 · {(activePreset.durationMs / 1000).toFixed(0)}s loop
           </p>
         </div>
@@ -623,7 +661,7 @@ export function PosterStudio({
         <div className="flex flex-col gap-2.5">
           <label
             htmlFor="poster-words"
-            className="text-xs tracking-[0.06em]"
+            className="text-xs tracking-[0.06em] transition-colors duration-500"
             style={{ color: glass.textMuted }}
           >
             Words
@@ -635,7 +673,7 @@ export function PosterStudio({
             onChange={(e) => onTextChange(e.target.value)}
             spellCheck={false}
             placeholder="in bloom"
-            className="font-display w-full rounded-xl border px-3.5 py-2.5 text-2xl font-bold outline-none transition-colors"
+            className="font-display w-full rounded-xl border px-3.5 py-2.5 text-2xl font-bold outline-none transition-[background-color,border-color,color] duration-500 ease-out"
             style={{
               backgroundColor: glass.isLightBg ? 'rgba(255,255,255,0.65)' : 'rgba(0,0,0,0.5)',
               borderColor: glass.border,
@@ -659,7 +697,10 @@ export function PosterStudio({
 
         {/* Flower collection (12 Botanical & Doodle styles) */}
         <div className="flex flex-col gap-2.5">
-          <div className="flex items-center justify-between text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+          <div
+            className="flex items-center justify-between text-xs tracking-[0.06em] transition-colors duration-500"
+            style={{ color: glass.textMuted }}
+          >
             <span>Flower collection</span>
             <span className="text-[10.5px] opacity-80">{FLOWER_STYLES.length} styles</span>
           </div>
@@ -690,7 +731,10 @@ export function PosterStudio({
         {/* Typeface (Expandable Arrow Button for all 14 fonts) & 8 Letter Styles */}
         <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+            <span
+              className="text-xs tracking-[0.06em] transition-colors duration-500"
+              style={{ color: glass.textMuted }}
+            >
               Typeface &amp; style
             </span>
             <button
@@ -769,7 +813,7 @@ export function PosterStudio({
 
         {/* Motion presets */}
         <div className="flex flex-col gap-2.5">
-          <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+          <div className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
             Motion
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -792,7 +836,10 @@ export function PosterStudio({
                   }}
                 >
                   <span className="text-xs font-medium">{p.label}</span>
-                  <span className="text-[11px]" style={{ color: active ? activeSub : glass.textMuted }}>
+                  <span
+                    className="text-[11px] transition-colors duration-500"
+                    style={{ color: active ? activeSub : glass.textMuted }}
+                  >
                     {p.sub}
                   </span>
                 </button>
@@ -803,7 +850,7 @@ export function PosterStudio({
 
         {/* Palette cards */}
         <div className="flex flex-col gap-2.5">
-          <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+          <div className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
             Palette
           </div>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-2 sm:gap-2">
@@ -816,7 +863,7 @@ export function PosterStudio({
                   aria-label={p.name}
                   aria-pressed={active}
                   onClick={() => onPaletteChange(idx)}
-                  className="flex cursor-pointer flex-col gap-2 rounded-xl border p-1.5 text-left transition-all"
+                  className="flex cursor-pointer flex-col gap-2 rounded-xl border p-1.5 text-left transition-[transform,border-color,background-color] duration-300 ease-out hover:-translate-y-0.5 active:scale-[0.98]"
                   style={{
                     borderColor: active ? glass.borderStrong : glass.border,
                     backgroundColor: active
@@ -854,10 +901,10 @@ export function PosterStudio({
 
         {/* Export actions */}
         <div
-          className="flex flex-col gap-2.5 border-t pt-5"
+          className="flex flex-col gap-2.5 border-t pt-5 transition-colors duration-500"
           style={{ borderColor: glass.border }}
         >
-          <div className="text-xs tracking-[0.06em]" style={{ color: glass.textMuted }}>
+          <div className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
             Export · 1080 × 1080
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -865,7 +912,7 @@ export function PosterStudio({
               type="button"
               disabled={busy}
               onClick={exportPosterVideo}
-              className="cursor-pointer rounded-full px-3.5 py-2.5 text-xs font-medium tracking-[0.04em] transition-opacity disabled:opacity-50"
+              className="liquid-glass-button cursor-pointer rounded-full px-3.5 py-2.5 text-xs font-medium tracking-[0.04em] disabled:opacity-50"
               style={{
                 backgroundColor: glass.surfaceActive,
                 color: glass.isLightBg ? '#FFFFFF' : '#0A0A0A',
@@ -916,7 +963,7 @@ export function PosterStudio({
             </button>
           </div>
           {status && (
-            <p className="min-h-4 text-[11px]" style={{ color: glass.textMuted }}>
+            <p className="min-h-4 text-[11px] transition-colors duration-500" style={{ color: glass.textMuted }}>
               {status}
             </p>
           )}

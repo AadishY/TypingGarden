@@ -405,6 +405,27 @@ export function relativeLuminance(hex: string): number {
   return lum;
 }
 
+export function interpolatePalette(
+  from: GardenPalette,
+  to: GardenPalette,
+  t: number
+): GardenPalette {
+  const k = Math.max(0, Math.min(1, t));
+  if (k <= 0.002 || from === to) return from;
+  if (k >= 0.998) return to;
+  return {
+    id: `${from.id}->${to.id}`,
+    name: to.name,
+    bg: mixHex(from.bg, to.bg, k),
+    text: mixHex(from.text, to.text, k),
+    stem: mixHex(from.stem, to.stem, k),
+    vein: mixHex(from.vein, to.vein, k),
+    flower: mixHex(from.flower, to.flower, k),
+    flowerDeep: mixHex(from.flowerDeep, to.flowerDeep, k),
+    line: mixHex(from.line, to.line, k),
+  };
+}
+
 export function getGlassTheme(palette: GardenPalette): GlassThemeTokens {
   const lum = relativeLuminance(palette.bg);
   const isLightBg = lum > 0.36;

@@ -163,7 +163,7 @@ export function LiquidControls({
                 setDownloadOpen(false);
                 onModeChange(m.id);
               }}
-              className="relative z-10 cursor-pointer rounded-full px-2.5 py-1 text-[11px] tracking-[0.04em] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:py-1.5 sm:text-xs"
+              className="relative z-10 cursor-pointer rounded-full px-2.5 py-1 text-[11px] tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:py-1.5 sm:text-xs"
               style={{
                 color: active ? activeText : glass.textMuted,
               }}
@@ -171,8 +171,8 @@ export function LiquidControls({
               {active && (
                 <motion.span
                   layoutId="tg-mode-pill"
-                  transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                  className="absolute inset-0 -z-10 rounded-full"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="absolute inset-0 -z-10 rounded-full transition-[background-color,box-shadow] duration-500 ease-out"
                   style={{
                     backgroundColor: glass.surfaceActive,
                     boxShadow: glass.isLightBg
@@ -194,13 +194,13 @@ export function LiquidControls({
           <AnimatePresence>
             {tuneOpen && (
               <motion.aside
-                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                initial={{ opacity: 0, y: 10, scale: 0.975 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                exit={{ opacity: 0, y: 6, scale: 0.985 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 onClick={(e) => e.stopPropagation()}
                 aria-label="Garden tuning"
-                className="fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-196px)] w-[min(368px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[72vh] sm:p-5"
+                className="tg-scroll fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-196px)] w-[min(368px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[72vh] sm:p-5"
                 style={glassVars}
               >
                 <div className="mb-3.5 flex items-center justify-between">
@@ -512,10 +512,10 @@ export function LiquidControls({
           <AnimatePresence>
             {mode === 'type' && downloadOpen && (
               <motion.div
-                initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                initial={{ opacity: 0, y: 8, scale: 0.975 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                exit={{ opacity: 0, y: 6, scale: 0.985 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 onClick={(e) => e.stopPropagation()}
                 role="menu"
                 aria-label="Download options"
@@ -583,13 +583,13 @@ export function LiquidControls({
           <AnimatePresence>
             {themesOpen && (
               <motion.aside
-                initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                initial={{ opacity: 0, y: 10, scale: 0.975 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 8, scale: 0.97 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                exit={{ opacity: 0, y: 6, scale: 0.985 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 onClick={(e) => e.stopPropagation()}
                 aria-label="All color themes"
-                className="fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-210px)] w-[min(400px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[60vh]"
+                className="tg-scroll fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-210px)] w-[min(400px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[60vh]"
                 style={glassVars}
               >
                 <div className="mb-3 flex items-center justify-between">
@@ -719,7 +719,7 @@ export function LiquidControls({
 
             {/* Desktop unboxed typographic interaction hints */}
             <div
-              className="hidden items-center gap-2.5 text-xs tracking-[0.04em] lg:flex"
+              className="hidden items-center gap-2.5 text-xs tracking-[0.04em] transition-colors duration-500 lg:flex"
               style={{ color: glass.textMuted }}
             >
               {mode === 'speed' ? (
@@ -770,11 +770,12 @@ export function LiquidControls({
                         aria-pressed={active}
                         title={p.name}
                         onClick={() => onPaletteChange(idx)}
-                        className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 transition-transform duration-150 hover:scale-120 focus-visible:outline-2 focus-visible:outline-offset-2 sm:h-[21px] sm:w-[21px]"
+                        className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full p-0 transition-[transform,border-color,box-shadow] duration-300 ease-out hover:scale-115 focus-visible:outline-2 focus-visible:outline-offset-2 sm:h-[21px] sm:w-[21px]"
                         style={{
                           backgroundColor: p.bg,
                           border: active ? `2px solid ${ringColor}` : `1px solid ${ringColor}`,
-                          transform: active ? 'scale(1.15)' : 'scale(1)',
+                          boxShadow: active ? `0 0 0 2px ${p.flower}38` : 'none',
+                          transform: active ? 'scale(1.14)' : 'scale(1)',
                         }}
                       >
                         <span
@@ -815,7 +816,7 @@ export function LiquidControls({
 
               <span
                 aria-hidden="true"
-                className="h-4 w-px shrink-0"
+                className="h-4 w-px shrink-0 transition-colors duration-500"
                 style={{ backgroundColor: glass.borderStrong }}
               />
 
