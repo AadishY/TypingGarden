@@ -12,19 +12,31 @@ import {
   type GardenState,
   type PerchPoint,
   type PollenMote,
+  type RoseHole,
   type ShearSpark,
   type StampedFlower,
+  type WaterDrop,
+  type WaterSplash,
+  type WateringToolState,
   type WitherAshParticle,
+  WATER_GRAVITY,
+  WATER_JET_SPEED,
   WITHER_DURATION_MS,
   addLetterToGarden,
+  addSpaceToGarden,
+  applyWaterAtPoint,
   clearGarden,
   createInitialGardenState,
   createStampedFlower,
-  cutStemsForNewGarden,
+  emitWaterStreamFromHoles,
   evalCubicBezier,
   findBestPerch,
   getGardenMetrics,
+  getWateringCanPose,
+  getWateringCanRoseHoles,
   pruneFinishedLetters,
+  rebuildGardenForDensity,
+  stepWaterParticles,
   witherGardenCascade,
   witherLastLetter,
 } from '../engine/gardenLogic';
@@ -41,9 +53,15 @@ import {
 import {
   type GardenPalette,
   type ResolvedFlowerVariant,
+  ensureGoogleFontLoaded,
   getCanvasFont,
   interpolatePalette,
 } from '../engine/palettes';
+import { soundEngine } from '../engine/soundEngine';
+import {
+  type ExportFormatId,
+  prepareExportScene,
+} from '../engine/exportFormats';
 
 const SENTINEL = '\u200b';
 const BUTTERFLY_TINTS = ['#FF8A00', '#FFB7C5', '#9FB4FF', '#FFE2B8', '#7FD18B', '#FFD23F'];
@@ -63,6 +81,7 @@ const WILD_ORDER: ResolvedFlowerVariant[] = [
 
 export interface TypeGardenCanvasHandle {
   typeChar: (ch: string) => void;
+  insertSpace: () => void;
   spaceCut: () => void;
   backspaceWither: () => void;
   enterClear: () => void;
@@ -71,8 +90,8 @@ export interface TypeGardenCanvasHandle {
   saveTypeSession: () => void;
   restoreTypeSession: () => void;
   celebrateCompletion: () => void;
-  exportPNG: () => void;
-  exportSVG: () => void;
+  exportPNG: (formatId?: ExportFormatId) => void;
+  exportSVG: (formatId?: ExportFormatId) => void;
   focusInput: () => void;
   getCurrentText: () => string;
 }
@@ -81,6 +100,7 @@ interface TypeGardenCanvasProps {
   palette: GardenPalette;
   settings: GardenSettings;
   mode: 'type' | 'speed' | 'poster';
+  wateringMode?: boolean;
   paused?: boolean;
   speedSentence?: string;
   onSpeedKey?: (key: string) => void;
@@ -90,9 +110,20 @@ interface TypeGardenCanvasProps {
 
 export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCanvasProps>(
   function TypeGardenCanvas(
-    { palette, settings, mode, paused = false, speedSentence, onSpeedKey, onTextChange, onReady },
+    {
+      palette,
+      settings,
+      mode,
+      wateringMode = false,
+      paused = false,
+      speedSentence,
+      onSpeedKey,
+      onTextChange,
+      onReady,
+    },
     ref
   ) {
+    const stageRef = useRef<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -108,6 +139,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     } | null>(null);
     const settingsRef = useRef(settings);
     const modeRef = useRef(mode);
+    const wateringModeRef = useRef(wateringMode);
     const speedSentenceRef = useRef(speedSentence);
     const activeRef = useRef(active);
     const onSpeedKeyRef = useRef(onSpeedKey);
@@ -125,6 +157,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     paletteRef.current = palette;
     settingsRef.current = settings;
     modeRef.current = mode;
+    wateringModeRef.current = wateringMode;
     speedSentenceRef.current = speedSentence;
     activeRef.current = active;
     onSpeedKeyRef.current = onSpeedKey;
@@ -145,6 +178,25 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const butterfliesRef = useRef<Butterfly[]>([]);
     const stampedFlowersRef = useRef<StampedFlower[]>([]);
     const witherAshRef = useRef<WitherAshParticle[]>([]);
+    const waterDropsRef = useRef<WaterDrop[]>([]);
+    const waterSplashesRef = useRef<WaterSplash[]>([]);
+    const wateringToolRef = useRef<WateringToolState>({
+      x: 0,
+      y: 0,
+      pouring: false,
+      tilt: -0.12,
+      visible: false,
+      isTouch: false,
+      vx: 0,
+      vy: 0,
+      pourBlend: 0,
+    });
+    const isPouringRef = useRef(false);
+    const waterEmitAccumRef = useRef(0);
+    const waterApplyAccumRef = useRef(0);
+    const waterSeedRef = useRef(1);
+    const roseHolesRef = useRef<RoseHole[]>([]);
+    const lastReportedTextRef = useRef('');
     const stampedIdRef = useRef(1);
     const singleClickTimerRef = useRef<number>(0);
     const lastTapRef = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
@@ -153,7 +205,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     const celebrateAtRef = useRef<number>(0);
     const composingRef = useRef(false);
     const lastMoteSpawnRef = useRef(0);
-    const wakeLoopRef = useRef<(() => void) | null>(null);
+    const wakeLoopRef = useRef<((immediate?: boolean) => void) | null>(null);
     const lastCanvasDimRef = useRef({ w: 0, h: 0, dpr: 0 });
     const keyboardInsetRef = useRef(0);
     const savedTypeSessionRef = useRef<{
@@ -166,40 +218,79 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       activeLetterCount: 0,
       gardenCount: 0,
       wordCount: 0,
+      stemCount: 0,
+      branchCount: 0,
       stampedCount: 0,
       isDemo: true,
     });
 
     const syncMetrics = () => {
       const m = getGardenMetrics(stateRef.current);
-      const activeStamps = stampedFlowersRef.current.filter((f) => f.status === 'active').length;
-      setMetrics({
-        activeLetterCount: m.activeLetterCount,
-        gardenCount: m.gardenCount,
-        wordCount: m.wordCount,
-        stampedCount: activeStamps,
-        isDemo: stateRef.current.isDemo,
+      const stamps = stampedFlowersRef.current;
+      let activeStamps = 0;
+      for (let i = 0; i < stamps.length; i++) {
+        if (stamps[i].status === 'active') activeStamps++;
+      }
+      let stemCount = 0;
+      let branchCount = 0;
+      const letters = stateRef.current.letters;
+      for (let i = 0; i < letters.length; i++) {
+        const l = letters[i];
+        if (l.status === 'active') {
+          stemCount += l.stems.length;
+          for (let j = 0; j < l.stems.length; j++) {
+            if (l.stems[j].parentStemId != null) branchCount++;
+          }
+        }
+      }
+      const nextIsDemo = stateRef.current.isDemo;
+      setMetrics((prev) => {
+        if (
+          prev.activeLetterCount === m.activeLetterCount &&
+          prev.gardenCount === m.gardenCount &&
+          prev.wordCount === m.wordCount &&
+          prev.stemCount === stemCount &&
+          prev.branchCount === branchCount &&
+          prev.stampedCount === activeStamps &&
+          prev.isDemo === nextIsDemo
+        ) {
+          return prev;
+        }
+        return {
+          activeLetterCount: m.activeLetterCount,
+          gardenCount: m.gardenCount,
+          wordCount: m.wordCount,
+          stemCount,
+          branchCount,
+          stampedCount: activeStamps,
+          isDemo: nextIsDemo,
+        };
       });
-      if (modeRef.current === 'type' && onTextChangeRef.current && m.text.trim().length > 0) {
-        onTextChangeRef.current(m.text.trim());
+      if (modeRef.current === 'type' && onTextChangeRef.current) {
+        const trimmed = m.text.trim();
+        if (trimmed.length > 0 && trimmed !== lastReportedTextRef.current) {
+          lastReportedTextRef.current = trimmed;
+          onTextChangeRef.current(trimmed);
+        }
       }
     };
 
     const getSafeInsets = (w: number): SafeInsets => {
       const isNarrow = w < 640;
+      const isTablet = !isNarrow && w < 1024;
       const isSpeed = modeRef.current === 'speed';
       const kb = isNarrow ? keyboardInsetRef.current : 0;
       if (isSpeed) {
         return {
-          top: isNarrow ? 192 : 168,
-          bottom: (isNarrow ? 156 : 112) + kb,
-          horizontal: isNarrow ? 24 : Math.max(56, w * 0.10),
+          top: isNarrow ? 192 : isTablet ? 176 : 168,
+          bottom: (isNarrow ? 156 : isTablet ? 124 : 112) + kb,
+          horizontal: isNarrow ? 22 : isTablet ? Math.max(40, w * 0.075) : Math.max(56, w * 0.10),
         };
       }
       return {
-        top: isNarrow ? 72 : 88,
-        bottom: (isNarrow ? 160 : 108) + kb,
-        horizontal: isNarrow ? 24 : Math.max(56, w * 0.10),
+        top: isNarrow ? 72 : isTablet ? 82 : 88,
+        bottom: (isNarrow ? 160 : isTablet ? 120 : 108) + kb,
+        horizontal: isNarrow ? 22 : isTablet ? Math.max(40, w * 0.075) : Math.max(56, w * 0.10),
       };
     };
 
@@ -333,6 +424,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         settingsRef.current.fontId,
         settingsRef.current.italic
       );
+      const prevLen = stateRef.current.letters.length;
       const { state } = addLetterToGarden(
         stateRef.current,
         char,
@@ -341,57 +433,26 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         settingsRef.current
       );
       stateRef.current = state;
+      const pan = (((state.letters.length % 7) - 3) / 3) * 0.24;
+      soundEngine.playTypeAndGrow(char, pan);
+      const newest = state.letters.length > prevLen ? state.letters[state.letters.length - 1] : null;
+      if (newest && newest.stems.some((s) => s.hasFlower)) {
+        soundEngine.playFlowerBloom(0.62, 0.34, pan);
+      }
       runLayout();
       syncMetrics();
+      wakeLoopRef.current?.();
     };
 
-    const handleSpaceCut = () => {
+    const handleInsertSpace = () => {
       const now = performance.now();
       if (stateRef.current.isDemo) {
         stateRef.current = { ...stateRef.current, isDemo: false };
       }
 
-      const fs = fontSizeRef.current;
-      const pal = paletteRef.current;
-      for (const letter of stateRef.current.letters) {
-        if (letter.status !== 'active' || letter.gardenId !== stateRef.current.currentGardenId) continue;
-        for (const stem of letter.stems) {
-          if (stem.cut) continue;
-          const geom = computeStemGeometry(
-            letter,
-            stem,
-            fs,
-            now,
-            settingsRef.current,
-            smoothPointerRef.current
-          );
-          const cutPt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, 0.1);
-          sparksRef.current.push({
-            x: cutPt.x,
-            y: cutPt.y,
-            angle: -0.45 + (Math.random() - 0.5) * 0.4,
-            createdAt: now,
-            color: pal.line,
-          });
-          // Release delicate dew-spore sparks from severed stems
-          if (motesRef.current.length < 34) {
-            motesRef.current.push({
-              x: cutPt.x,
-              y: cutPt.y,
-              vx: (Math.random() - 0.5) * 1.1,
-              vy: -0.6 - Math.random() * 0.9,
-              radius: 1.5 + Math.random() * 1.3,
-              phase: Math.random() * Math.PI * 2,
-              life: 0,
-              maxLife: 68 + Math.random() * 36,
-              color: pal.line,
-            });
-          }
-        }
-      }
-
-      const { state } = cutStemsForNewGarden(stateRef.current, now);
+      const { state } = addSpaceToGarden(stateRef.current, now);
       stateRef.current = state;
+      soundEngine.playSpace();
       runLayout();
       syncMetrics();
     };
@@ -413,8 +474,11 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         emitPetalsFromLetter(idx, 2);
       }
 
-      const { state } = witherLastLetter(stateRef.current, now);
+      const { state, withered } = witherLastLetter(stateRef.current, now);
       stateRef.current = state;
+      if (withered) {
+        soundEngine.playWither();
+      }
       runLayout();
       syncMetrics();
     };
@@ -447,10 +511,15 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
     const handleEnterClear = () => {
       const now = performance.now();
+      let hadActive = false;
       for (let i = 0; i < stateRef.current.letters.length; i++) {
         if (stateRef.current.letters[i].status === 'active') {
+          hadActive = true;
           emitPetalsFromLetter(i, 3);
         }
+      }
+      if (hadActive || stampedFlowersRef.current.some((s) => s.status === 'active')) {
+        soundEngine.playClearAll();
       }
       stateRef.current = clearGarden(stateRef.current, now);
       witherAllStampedFlowers(now);
@@ -465,10 +534,15 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
     const handleWitherForNewSentence = () => {
       const now = performance.now();
+      let hadActive = false;
       for (let i = 0; i < stateRef.current.letters.length; i++) {
         if (stateRef.current.letters[i].status === 'active') {
+          hadActive = true;
           emitPetalsFromLetter(i, 3);
         }
+      }
+      if (hadActive) {
+        soundEngine.playClearAll();
       }
       stateRef.current = witherGardenCascade(stateRef.current, now);
       witherAllStampedFlowers(now);
@@ -568,7 +642,10 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           color: k % 2 === 0 ? pal.line : pal.flower,
         });
       }
+      const pan = Math.max(-0.34, Math.min(0.34, (x / Math.max(1, sizeRef.current.w) - 0.5) * 0.7));
+      soundEngine.playBloomPop(true, pan);
       syncMetrics();
+      wakeLoopRef.current?.();
     };
 
     const dispatchInputKey = (key: string) => {
@@ -578,13 +655,14 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       }
       if (key === 'Enter') handleEnterClear();
       else if (key === 'Backspace') handleBackspaceWither();
-      else if (key === ' ') handleSpaceCut();
+      else if (key === ' ') handleInsertSpace();
       else if (key.length === 1) handleTypeChar(key);
     };
 
     useImperativeHandle(ref, () => ({
       typeChar: handleTypeChar,
-      spaceCut: handleSpaceCut,
+      insertSpace: handleInsertSpace,
+      spaceCut: handleInsertSpace,
       backspaceWither: handleBackspaceWither,
       enterClear: handleEnterClear,
       witherForNewSentence: handleWitherForNewSentence,
@@ -594,6 +672,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       celebrateCompletion: () => {
         const now = performance.now();
         celebrateAtRef.current = now;
+        soundEngine.playCelebration();
         const w = sizeRef.current.w;
         const h = sizeRef.current.h;
         const pal = paletteRef.current;
@@ -638,35 +717,58 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         window.setTimeout(() => spawnButterfly(w * 0.84, h * 0.34), 220);
         window.setTimeout(() => spawnButterfly(w * 0.50, h * 0.28), 460);
       },
-      exportPNG: () => {
+      exportPNG: (formatId: ExportFormatId = 'canvas') => {
         const cv = canvasRef.current;
         if (!cv) return;
+        const measureCtx = cv.getContext('2d');
+        if (!measureCtx) return;
+
+        const now = performance.now();
+        const scene = prepareExportScene({
+          ctx: measureCtx,
+          letters: stateRef.current.letters,
+          stampedFlowers: stampedFlowersRef.current,
+          sourceWidth: sizeRef.current.w,
+          sourceHeight: sizeRef.current.h,
+          formatId,
+          fontId: settingsRef.current.fontId,
+          italic: settingsRef.current.italic,
+          settings: settingsRef.current,
+          now,
+        });
+
         const out = document.createElement('canvas');
-        const scale = Math.min(2, window.devicePixelRatio || 1);
-        out.width = Math.round(sizeRef.current.w * scale);
-        out.height = Math.round(sizeRef.current.h * scale);
+        const scale =
+          formatId === 'canvas'
+            ? Math.min(2, Math.max(1.5, window.devicePixelRatio || 1))
+            : scene.pixelRatio;
+        out.width = Math.round(scene.width * scale);
+        out.height = Math.round(scene.height * scale);
         const ctx = out.getContext('2d');
         if (!ctx) return;
         ctx.scale(scale, scale);
+
+        const isSameCanvas = formatId === 'canvas';
         renderGardenFrame({
           ctx,
-          width: sizeRef.current.w,
-          height: sizeRef.current.h,
-          now: performance.now(),
-          fontSize: fontSizeRef.current,
-          letters: stateRef.current.letters,
+          width: scene.width,
+          height: scene.height,
+          now,
+          fontSize: scene.fontSize,
+          letters: scene.letters,
           palette: paletteRef.current,
-          settings: settingsRef.current,
+          settings: { ...settingsRef.current, boil: false },
           pointer: null,
-          petals: petalsRef.current,
-          motes: motesRef.current,
+          petals: isSameCanvas ? petalsRef.current : [],
+          motes: isSameCanvas ? motesRef.current : [],
           sparks: [],
-          butterflies: butterfliesRef.current,
-          stampedFlowers: stampedFlowersRef.current,
-          witherAsh: witherAshRef.current,
+          butterflies: isSameCanvas ? butterfliesRef.current : [],
+          stampedFlowers: scene.stampedFlowers,
+          witherAsh: [],
           paintBackground: true,
         });
-        const filename = `type-garden-${Date.now()}.png`;
+
+        const filename = `type-garden-${scene.fileSlug}-${scene.width}x${scene.height}.png`;
         if (out.toBlob) {
           out.toBlob((blob) => {
             if (!blob || blob.size === 0) return;
@@ -687,22 +789,54 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           link.click();
         }
       },
-      exportSVG: () => {
+      exportSVG: (formatId: ExportFormatId = 'canvas') => {
+        const cv = canvasRef.current;
+        const measureCtx = cv?.getContext('2d');
+        const now = performance.now();
+
+        let targetW = sizeRef.current.w;
+        let targetH = sizeRef.current.h;
+        let targetFs = fontSizeRef.current;
+        let targetLetters = stateRef.current.letters;
+        let targetStamps = stampedFlowersRef.current;
+        let slug = 'canvas';
+
+        if (measureCtx) {
+          const scene = prepareExportScene({
+            ctx: measureCtx,
+            letters: stateRef.current.letters,
+            stampedFlowers: stampedFlowersRef.current,
+            sourceWidth: sizeRef.current.w,
+            sourceHeight: sizeRef.current.h,
+            formatId,
+            fontId: settingsRef.current.fontId,
+            italic: settingsRef.current.italic,
+            settings: settingsRef.current,
+            now,
+          });
+          targetW = scene.width;
+          targetH = scene.height;
+          targetFs = scene.fontSize;
+          targetLetters = scene.letters;
+          targetStamps = scene.stampedFlowers;
+          slug = scene.fileSlug;
+        }
+
         const svg = buildGardenSVG(
-          sizeRef.current.w,
-          sizeRef.current.h,
-          fontSizeRef.current,
-          stateRef.current.letters,
+          targetW,
+          targetH,
+          targetFs,
+          targetLetters,
           paletteRef.current,
           settingsRef.current,
-          performance.now(),
-          stampedFlowersRef.current
+          now,
+          targetStamps
         );
         const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.style.display = 'none';
-        link.download = `type-garden-${Date.now()}.svg`;
+        link.download = `type-garden-${slug}-${targetW}x${targetH}.svg`;
         link.href = url;
         document.body.appendChild(link);
         link.click();
@@ -717,6 +851,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
     // Re-layout when switching modes, sentence, font family, or italic style
     useEffect(() => {
+      ensureGoogleFontLoaded(settings.fontId);
       if (document.fonts) {
         document.fonts
           .load(getCanvasFont(120, settings.fontId, settings.italic))
@@ -729,16 +864,20 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       runLayout();
     }, [mode, speedSentence, settings.fontId, settings.italic]);
 
-    // Sync flower collection choice live across all existing blooms & stamped flowers
+    // Sync flower collection choice live across all existing blooms, side blossoms & stamped flowers
     useEffect(() => {
       const style = settings.flowerStyle;
       const letters = stateRef.current.letters;
       for (const l of letters) {
         for (const s of l.stems) {
-          if (style === 'wildflower') {
-            s.flowerVariant = WILD_ORDER[s.id % WILD_ORDER.length];
-          } else {
-            s.flowerVariant = style;
+          s.flowerVariant =
+            style === 'wildflower' ? WILD_ORDER[s.id % WILD_ORDER.length] : style;
+          if (s.sideFlowers) {
+            for (let i = 0; i < s.sideFlowers.length; i++) {
+              const sf = s.sideFlowers[i];
+              sf.variant =
+                style === 'wildflower' ? WILD_ORDER[(s.id + i + 1) % WILD_ORDER.length] : style;
+            }
           }
         }
       }
@@ -746,7 +885,46 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         sf.flowerVariant =
           style === 'wildflower' ? WILD_ORDER[sf.id % WILD_ORDER.length] : style;
       }
+      wakeLoopRef.current?.(true);
     }, [settings.flowerStyle]);
+
+    // Immediately render at full speed whenever visual palette or tuning sliders change
+    useEffect(() => {
+      wakeLoopRef.current?.(true);
+    }, [
+      palette.id,
+      settings.textStyle,
+      settings.glow,
+      settings.vinesEnabled,
+      settings.boil,
+      settings.boilStrength,
+    ]);
+
+    // Live-update foliage & bloom density across ALL active letters immediately as the user drags the slider
+    const densityMountedRef = useRef(false);
+    useEffect(() => {
+      if (!densityMountedRef.current) {
+        densityMountedRef.current = true;
+        return;
+      }
+      const changed = rebuildGardenForDensity(
+        stateRef.current,
+        settings.density,
+        settingsRef.current,
+        (ch) =>
+          contourCacheRef.current.getAnchors(
+            ch,
+            settingsRef.current.fontId,
+            settingsRef.current.italic
+          ),
+        performance.now()
+      );
+      if (changed) {
+        soundEngine.playGrowRustle();
+        wakeLoopRef.current?.();
+        syncMetrics();
+      }
+    }, [settings.density]);
 
     // Main canvas lifecycle, visualViewport mobile keyboard tracking, and animation loop
     useEffect(() => {
@@ -755,13 +933,21 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       const ctx = cv.getContext('2d');
       if (!ctx) return;
 
+      const isCoarsePointer =
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+
       const handleResize = () => {
         // Match canvas backing buffer strictly to its rendered CSS box so mobile keyboards NEVER stretch text
         const rect = cv.getBoundingClientRect();
         const w = Math.max(1, Math.round(rect.width || window.innerWidth));
         const h = Math.max(1, Math.round(rect.height || window.innerHeight));
         const rawDpr = window.devicePixelRatio || 1;
-        const dpr = w < 640 ? Math.min(1.5, rawDpr) : Math.min(2, rawDpr);
+        const dpr =
+          w < 640 || isCoarsePointer
+            ? Math.min(1.5, rawDpr)
+            : w < 1024
+              ? Math.min(1.65, rawDpr)
+              : Math.min(2, rawDpr);
 
         // Compute mobile soft-keyboard inset from visualViewport so bottom controls & text lift smoothly above it
         const vv = window.visualViewport;
@@ -816,7 +1002,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             if (bootCancelled || !stateRef.current.isDemo) return;
             const now = performance.now();
             if (ch === ' ') {
-              const { state } = cutStemsForNewGarden(stateRef.current, now);
+              const { state } = addSpaceToGarden(stateRef.current, now);
               stateRef.current = state;
             } else {
               const anchors = contourCacheRef.current.getAnchors(
@@ -840,13 +1026,14 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         });
       };
 
+      ensureGoogleFontLoaded(settingsRef.current.fontId);
       const fontSpec = getCanvasFont(120, settingsRef.current.fontId, settingsRef.current.italic);
       const fontReadyPromise =
         typeof document !== 'undefined' && document.fonts
           ? Promise.race([
               document.fonts.load(fontSpec).catch(() => undefined),
               new Promise<void>((resolve) => {
-                const tid = window.setTimeout(resolve, 650);
+                const tid = window.setTimeout(resolve, 380);
                 demoTimers.push(tid);
               }),
             ])
@@ -876,6 +1063,34 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         if (!activeRef.current) return;
         const prev = pointerRef.current;
         pointerRef.current = { x: e.clientX, y: e.clientY };
+
+        if (wateringModeRef.current) {
+          const isTouch = e.pointerType !== 'mouse';
+          const targetEl = e.target as Node | null;
+          const overStage =
+            targetEl === canvasRef.current || targetEl === stageRef.current || isPouringRef.current;
+          const tool = wateringToolRef.current;
+          tool.isTouch = isTouch;
+          if (overStage) {
+            const nextX = e.clientX + (isTouch ? 52 : 54);
+            const nextY = e.clientY - (isTouch ? 80 : 72);
+            if (tool.visible) {
+              const dx = nextX - tool.x;
+              const dy = nextY - tool.y;
+              tool.vx = (tool.vx ?? 0) * 0.55 + dx * 18;
+              tool.vy = (tool.vy ?? 0) * 0.55 + dy * 18;
+            }
+            tool.visible = true;
+            // Position can up-right of target so tilted rose head pours directly onto cursor/finger
+            tool.x = nextX;
+            tool.y = nextY;
+            wakeLoop(true);
+          } else if (!isTouch) {
+            tool.visible = false;
+          }
+          return;
+        }
+
         if (
           prev &&
           settingsRef.current.glow > 0.08 &&
@@ -901,8 +1116,19 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       };
       const onPointerLeave = () => {
         pointerRef.current = null;
+        if (!isPouringRef.current) {
+          wateringToolRef.current.visible = false;
+        }
       };
       const onPointerUp = (e: PointerEvent) => {
+        if (isPouringRef.current) {
+          isPouringRef.current = false;
+          wateringToolRef.current.pouring = false;
+          soundEngine.stopWatering();
+          if (e.pointerType && e.pointerType !== 'mouse') {
+            wateringToolRef.current.visible = false;
+          }
+        }
         if (e.pointerType && e.pointerType !== 'mouse') {
           pointerRef.current = null;
         }
@@ -915,39 +1141,73 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
 
       let rafId = 0;
       let yieldTimer = 0;
+      let isYieldScheduled = false;
       let disposed = false;
       let loopScheduled = false;
       let prevTime = performance.now();
 
-      const scheduleNext = (renderMs: number) => {
+      const scheduleNext = (renderMs: number, isIdle: boolean) => {
         if (disposed || !activeRef.current || document.hidden) {
           loopScheduled = false;
+          isYieldScheduled = false;
           return;
         }
         loopScheduled = true;
-        if (renderMs > 22) {
+        const isMobile = sizeRef.current.w < 640;
+        const yieldThreshold = isMobile ? 10 : 14;
+        if (renderMs > yieldThreshold) {
+          isYieldScheduled = true;
           yieldTimer = window.setTimeout(() => {
+            isYieldScheduled = false;
             if (!disposed && activeRef.current && !document.hidden) {
               rafId = requestAnimationFrame(tick);
             } else {
               loopScheduled = false;
             }
-          }, Math.min(64, Math.round(renderMs * 0.55)));
+          }, Math.min(54, Math.round(renderMs * 0.62)));
+        } else if (isIdle) {
+          // Gentle ~32fps ambient cadence when scene is settled at rest (cuts mobile CPU & battery nearly in half)
+          isYieldScheduled = true;
+          const idleDelay = isMobile ? 30 : 26;
+          yieldTimer = window.setTimeout(() => {
+            isYieldScheduled = false;
+            if (!disposed && activeRef.current && !document.hidden) {
+              rafId = requestAnimationFrame(tick);
+            } else {
+              loopScheduled = false;
+            }
+          }, idleDelay);
         } else {
+          isYieldScheduled = false;
           rafId = requestAnimationFrame(tick);
         }
       };
 
-      const wakeLoop = () => {
-        if (disposed || loopScheduled || !activeRef.current || document.hidden) return;
+      const wakeLoop = (immediate = false) => {
+        if (disposed || !activeRef.current || document.hidden) return;
+        if (loopScheduled) {
+          if (immediate && isYieldScheduled) {
+            clearTimeout(yieldTimer);
+            isYieldScheduled = false;
+            prevTime = performance.now();
+            rafId = requestAnimationFrame(tick);
+          }
+          return;
+        }
         loopScheduled = true;
+        isYieldScheduled = false;
         prevTime = performance.now();
         rafId = requestAnimationFrame(tick);
       };
       wakeLoopRef.current = wakeLoop;
 
       const onVisibilityChange = () => {
-        if (!document.hidden && activeRef.current) {
+        if (document.hidden) {
+          // Drop transient water/spark particles when tab goes to background to keep memory lean
+          waterDropsRef.current.length = 0;
+          waterSplashesRef.current.length = 0;
+          sparksRef.current.length = 0;
+        } else if (activeRef.current) {
           wakeLoop();
         }
       };
@@ -1014,10 +1274,152 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
             letter.recoilVy = 0;
           }
 
+          const waterGlide = 1 - Math.exp(-4.2 * dt);
           for (const stem of letter.stems) {
             stem.swayVel += (-22 * stem.swayOffset - 5.2 * stem.swayVel) * dt;
             stem.swayOffset += stem.swayVel * dt;
+            const targetW = stem.targetWaterLevel ?? 0;
+            const curW = stem.waterLevel ?? 0;
+            if (Math.abs(targetW - curW) > 0.0005) {
+              stem.waterLevel = curW + (targetW - curW) * waterGlide;
+            }
           }
+        }
+
+        // Smooth watering can pouring tilt, inertia decay, parabolic water stream, splashes & botanical growth
+        const tool = wateringToolRef.current;
+        const pouringNow = wateringModeRef.current && isPouringRef.current && tool.visible;
+        tool.pouring = pouringNow;
+        const velDecay = Math.exp(-10 * dt);
+        tool.vx = (tool.vx ?? 0) * velDecay;
+        tool.vy = (tool.vy ?? 0) * velDecay;
+        const targetTilt = pouringNow ? -0.64 : -0.12;
+        tool.tilt += (targetTilt - tool.tilt) * (1 - Math.exp(-14 * dt));
+        const targetPourBlend = pouringNow ? 1 : 0;
+        tool.pourBlend = (tool.pourBlend ?? 0) + (targetPourBlend - (tool.pourBlend ?? 0)) * (1 - Math.exp(-15 * dt));
+
+        const wDrops = waterDropsRef.current;
+        const wSplashes = waterSplashesRef.current;
+        const isNarrowScreen = sizeRef.current.w < 640;
+        const maxDrops = isNarrowScreen ? 52 : 116;
+        if (pouringNow) {
+          const pose = getWateringCanPose(tool, now);
+          const holes = getWateringCanRoseHoles(
+            pose.x,
+            pose.y,
+            pose.tilt,
+            pose.scale,
+            roseHolesRef.current
+          );
+          waterEmitAccumRef.current += dt;
+          const emitInterval = isNarrowScreen ? 0.032 : 0.02;
+          if (waterEmitAccumRef.current >= emitInterval && wDrops.length < maxDrops) {
+            waterEmitAccumRef.current = 0;
+            emitWaterStreamFromHoles(
+              holes,
+              isNarrowScreen ? 3 : 5,
+              waterSeedRef.current++,
+              wDrops
+            );
+          }
+
+          waterApplyAccumRef.current += dt;
+          if (waterApplyAccumRef.current >= 0.072) {
+            waterApplyAccumRef.current = 0;
+            // Exact parabolic landing spot from the center brass perforation (lands directly at cursor/finger)
+            const centerHole = holes[2];
+            const tLand = 0.20;
+            const landX = centerHole.x + centerHole.dirX * WATER_JET_SPEED * tLand;
+            const landY = centerHole.y + centerHole.dirY * WATER_JET_SPEED * tLand + 0.5 * WATER_GRAVITY * tLand * tLand;
+            const res = applyWaterAtPoint(
+              stateRef.current,
+              fontSizeRef.current,
+              landX,
+              landY,
+              now,
+              settingsRef.current,
+              (ch) =>
+                contourCacheRef.current.getAnchors(
+                  ch,
+                  settingsRef.current.fontId,
+                  settingsRef.current.italic
+                )
+            );
+            if (res.impactPoints.length > 0) {
+              for (let ip = 0; ip < res.impactPoints.length; ip++) {
+                const pt = res.impactPoints[ip];
+                if (wSplashes.length < 52) {
+                  wSplashes.push({
+                    x: pt.x + (Math.random() - 0.5) * 14,
+                    y: pt.y + (Math.random() - 0.5) * 10,
+                    vx: 0,
+                    vy: 0,
+                    radius: 3,
+                    maxRadius: 16 + Math.random() * 15,
+                    life: 0,
+                    maxLife: 0.38 + Math.random() * 0.16,
+                    kind: 'ring',
+                  });
+                  for (let sd = 0; sd < 2; sd++) {
+                    wSplashes.push({
+                      x: pt.x + (Math.random() - 0.5) * 10,
+                      y: pt.y + (Math.random() - 0.5) * 8,
+                      vx: (Math.random() - 0.5) * 92,
+                      vy: -48 - Math.random() * 64,
+                      radius: 1.45 + Math.random() * 1.15,
+                      maxRadius: 2.6,
+                      life: 0,
+                      maxLife: 0.28 + Math.random() * 0.15,
+                      kind: 'droplet',
+                    });
+                  }
+                }
+                const moteBurst =
+                  res.branchedCount > 0 ||
+                  res.bloomedCount > 0 ||
+                  res.leavesAddedCount > 0 ||
+                  res.sideFlowersAddedCount > 0
+                    ? 2
+                    : 1;
+                for (let mb = 0; mb < moteBurst; mb++) {
+                  if (motesRef.current.length < (sizeRef.current.w < 640 ? 22 : 44) && Math.random() < 0.65) {
+                    motesRef.current.push({
+                      x: pt.x + (Math.random() - 0.5) * 20,
+                      y: pt.y + (Math.random() - 0.5) * 14,
+                      vx: (Math.random() - 0.5) * 0.55,
+                      vy: -0.52 - Math.random() * 0.72,
+                      radius: 1.35 + Math.random() * 1.35,
+                      phase: Math.random() * Math.PI * 2,
+                      life: 0,
+                      maxLife: 58 + Math.random() * 36,
+                      color: mb === 0 ? '#7DD3FC' : displayPaletteRef.current.line,
+                    });
+                  }
+                }
+              }
+            }
+            if (res.hydratedCount > 0 || res.sproutedCount > 0) {
+              soundEngine.playWaterDroplet();
+            }
+            if (res.bloomedCount > 0 || res.sideFlowersAddedCount > 0) {
+              soundEngine.playFlowerBloom(0.84);
+              soundEngine.playBloomPop(false);
+            } else if (res.branchedCount > 0 || res.sproutedCount > 0 || res.leavesAddedCount > 0) {
+              soundEngine.playGrowRustle();
+            }
+            if (
+              res.sproutedCount > 0 ||
+              res.bloomedCount > 0 ||
+              res.branchedCount > 0 ||
+              res.leavesAddedCount > 0 ||
+              res.sideFlowersAddedCount > 0
+            ) {
+              syncMetrics();
+            }
+          }
+        }
+        if (wDrops.length > 0 || wSplashes.length > 0) {
+          stepWaterParticles(wDrops, wSplashes, dt, sizeRef.current.h + 40);
         }
 
         const maxH = sizeRef.current.h + 60;
@@ -1055,11 +1457,11 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         ash.length = aw;
 
         const isCompactViewport = sizeRef.current.w < 640;
-        const maxMotes = isCompactViewport ? 12 : 28;
+        const maxMotes = isCompactViewport ? 10 : 28;
         if (
           perchesRef.current.length > 0 &&
           settingsRef.current.glow > 0.08 &&
-          now - lastMoteSpawnRef.current > (isCompactViewport ? 340 : 190) &&
+          now - lastMoteSpawnRef.current > (isCompactViewport ? 380 : 190) &&
           motesRef.current.length < maxMotes
         ) {
           lastMoteSpawnRef.current = now;
@@ -1215,20 +1617,68 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
           letters: stateRef.current.letters,
           palette: displayPaletteRef.current,
           settings: settingsRef.current,
-          pointer: smoothPointerRef.current,
+          pointer: wateringModeRef.current ? null : smoothPointerRef.current,
           petals,
           motes,
           sparks,
           butterflies: bflies,
           stampedFlowers: stamps,
           witherAsh: ash,
+          waterDrops: wDrops,
+          waterSplashes: wSplashes,
+          wateringTool: wateringModeRef.current ? tool : null,
           celebrateAt: celebrateAtRef.current,
           perchesOut: perchesRef.current,
           paintBackground: false,
           isPaletteTransitioning,
         });
 
-        scheduleNext(performance.now() - frameStart);
+        let hasActiveMotion =
+          pouringNow ||
+          wDrops.length > 0 ||
+          wSplashes.length > 0 ||
+          petals.length > 0 ||
+          ash.length > 0 ||
+          sparks.length > 0 ||
+          bflies.length > 0 ||
+          motes.length > 0 ||
+          isPaletteTransitioning ||
+          pointerRef.current !== null ||
+          Math.abs(targetFontSizeRef.current - fontSizeRef.current) > 0.35 ||
+          (celebrateAtRef.current > 0 && now - celebrateAtRef.current < 2600);
+
+        if (!hasActiveMotion) {
+          const letters = stateRef.current.letters;
+          for (let i = 0; i < letters.length && !hasActiveMotion; i++) {
+            const l = letters[i];
+            if (
+              l.status !== 'active' ||
+              now - l.createdAt < 1800 ||
+              Math.abs(l.x - l.targetX) > 0.35 ||
+              Math.abs(l.y - l.targetY) > 0.35 ||
+              Math.abs(l.recoilX) > 0.15 ||
+              Math.abs(l.recoilY) > 0.15
+            ) {
+              hasActiveMotion = true;
+              break;
+            }
+            for (let si = 0; si < l.stems.length; si++) {
+              const st = l.stems[si];
+              if (
+                Math.abs(st.swayOffset) > 0.004 ||
+                Math.abs((st.targetWaterLevel ?? 0) - (st.waterLevel ?? 0)) > 0.008 ||
+                (st.lastWateredAt && now - st.lastWateredAt < 1500) ||
+                (st.growthPulseAt && now - st.growthPulseAt < 900) ||
+                (st.bloomUnlockedAt && now - st.bloomUnlockedAt < 900)
+              ) {
+                hasActiveMotion = true;
+                break;
+              }
+            }
+          }
+        }
+
+        scheduleNext(performance.now() - frameStart, !hasActiveMotion);
       };
 
       if (activeRef.current && !document.hidden) {
@@ -1253,6 +1703,17 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         window.removeEventListener('pointerup', onPointerUp);
         document.removeEventListener('pointerleave', onPointerLeave);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        soundEngine.stopWatering();
+        contourCacheRef.current.dispose();
+        petalsRef.current.length = 0;
+        motesRef.current.length = 0;
+        sparksRef.current.length = 0;
+        witherAshRef.current.length = 0;
+        waterDropsRef.current.length = 0;
+        waterSplashesRef.current.length = 0;
+        butterfliesRef.current.length = 0;
+        cv.width = 0;
+        cv.height = 0;
       };
     }, []);
 
@@ -1263,6 +1724,18 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
         wakeLoopRef.current?.();
       }
     }, [active]);
+
+    // Cleanly reset watering tool state when watering mode is turned off
+    useEffect(() => {
+      if (!wateringMode) {
+        isPouringRef.current = false;
+        wateringToolRef.current.pouring = false;
+        wateringToolRef.current.visible = false;
+        soundEngine.stopWatering();
+      } else {
+        inputRef.current?.blur();
+      }
+    }, [wateringMode]);
 
     const handleMobileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
       if (composingRef.current) return;
@@ -1279,7 +1752,26 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       e.target.value = SENTINEL;
     };
 
+    const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!wateringModeRef.current || modeRef.current !== 'type') return;
+      e.preventDefault();
+      inputRef.current?.blur();
+      const isTouch = e.pointerType !== 'mouse';
+      isPouringRef.current = true;
+      soundEngine.startWatering();
+      waterApplyAccumRef.current = 0.075; // Apply water immediately on press
+      const tool = wateringToolRef.current;
+      tool.visible = true;
+      tool.pouring = true;
+      tool.isTouch = isTouch;
+      tool.x = e.clientX + (isTouch ? 52 : 54);
+      tool.y = e.clientY - (isTouch ? 80 : 72);
+      wakeLoopRef.current?.(true);
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    };
+
     const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (wateringModeRef.current) return;
       inputRef.current?.focus({ preventScroll: true });
       const cx = e.clientX;
       const cy = e.clientY;
@@ -1292,12 +1784,22 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
     };
 
     const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (wateringModeRef.current) return;
       e.preventDefault();
       clearTimeout(singleClickTimerRef.current);
       bloomFlowerAtPoint(e.clientX, e.clientY);
     };
 
     const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (wateringModeRef.current) {
+        isPouringRef.current = false;
+        wateringToolRef.current.pouring = false;
+        soundEngine.stopWatering();
+        if (e.pointerType !== 'mouse') {
+          wateringToolRef.current.visible = false;
+        }
+        return;
+      }
       if (e.pointerType === 'mouse') return;
       const now = performance.now();
       const prev = lastTapRef.current;
@@ -1311,20 +1813,29 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
       }
     };
 
+    const isWateringActive = wateringMode && mode === 'type';
+
     return (
       <div
+        ref={stageRef}
         data-testid="type-canvas-stage"
         data-letter-count={metrics.activeLetterCount}
         data-garden-count={metrics.gardenCount}
         data-word-count={metrics.wordCount}
+        data-stem-count={metrics.stemCount}
+        data-branch-count={metrics.branchCount}
         data-stamped-count={metrics.stampedCount}
+        data-watering={isWateringActive ? 'true' : 'false'}
         data-demo={metrics.isDemo ? 'true' : 'false'}
-        className="fixed inset-0 cursor-text touch-manipulation transition-opacity duration-200 ease-out"
+        className={`fixed inset-0 transition-opacity duration-200 ease-out ${
+          isWateringActive ? 'cursor-watering touch-none select-none' : 'cursor-text touch-manipulation'
+        }`}
         style={{
           opacity: active ? 1 : 0,
           visibility: active ? 'visible' : 'hidden',
           pointerEvents: active ? 'auto' : 'none',
         }}
+        onPointerDown={handleStagePointerDown}
         onClick={handleCanvasClick}
         onDoubleClick={handleCanvasDoubleClick}
         onPointerUp={handleStagePointerUp}
@@ -1348,7 +1859,7 @@ export const TypeGardenCanvas = forwardRef<TypeGardenCanvasHandle, TypeGardenCan
                 className="mt-3 text-xs tracking-[0.06em] transition-[color,opacity] duration-500"
                 style={{ color: palette.text, opacity: 0.42 }}
               >
-                space cuts · backspace withers · enter clears
+                backspace withers · enter clears
               </p>
             </div>
           </div>

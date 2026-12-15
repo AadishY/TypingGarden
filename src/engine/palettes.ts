@@ -214,6 +214,34 @@ export function getCanvasFont(
   return val;
 }
 
+const loadedFontIds = new Set<FontFamilyId>(['cormorant']);
+let allFontsPreloaded = false;
+
+/** Lazy-inject a single Google Font stylesheet on demand so initial page load stays lean */
+export function ensureGoogleFontLoaded(fontId: FontFamilyId): void {
+  if (typeof document === 'undefined' || loadedFontIds.has(fontId)) return;
+  loadedFontIds.add(fontId);
+  const opt = getFontOption(fontId);
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = `https://fonts.googleapis.com/css2?family=${opt.googleSpec}&display=swap`;
+  document.head.appendChild(link);
+}
+
+/** Batch-load remaining preview fonts lazily when the user opens Tune or Poster Studio */
+export function preloadAllGoogleFonts(): void {
+  if (typeof document === 'undefined' || allFontsPreloaded) return;
+  allFontsPreloaded = true;
+  const pending = FONT_OPTIONS.filter((f) => !loadedFontIds.has(f.id));
+  if (pending.length === 0) return;
+  for (const f of pending) loadedFontIds.add(f.id);
+  const query = pending.map((f) => `family=${f.googleSpec}`).join('&');
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = `https://fonts.googleapis.com/css2?${query}&display=swap`;
+  document.head.appendChild(link);
+}
+
 export type MotionPresetId =
   | 'breathe'
   | 'grow'

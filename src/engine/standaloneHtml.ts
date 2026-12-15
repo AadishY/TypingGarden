@@ -5,6 +5,10 @@ import {
   type FontFamilyId,
   type TextRenderStyle,
 } from './palettes';
+import {
+  type ExportFormatId,
+  getExportFormatPreset,
+} from './exportFormats';
 
 export interface StandaloneHtmlOptions {
   text?: string;
@@ -17,13 +21,17 @@ export interface StandaloneHtmlOptions {
   density?: number;
   vinesEnabled?: boolean;
   vineLength?: number;
+  boil?: boolean;
+  boilStrength?: number;
+  formatId?: ExportFormatId;
 }
 
 /**
  * Builds a clean, zero-chrome, single-file embeddable HTML widget of the user's current
- * Type Garden composition: exact text, flowers, climbing vines, mixed ambient glow, and
- * smooth mouse interactivity (cursor ambient light orb, stem breeze attraction, shimmer spores)
- * with NO sidebar, NO writing inputs, and NO below text so it drops straight into any website.
+ * Type Garden composition: exact text with smart multi-line aspect-ratio fitting, curvy
+ * letter-rounding stems, species-specific leaves & rose thorns, line boil motion, mixed
+ * ambient glow, and smooth mouse/touch interactivity (ambient light orb, breeze sway,
+ * double-tap/click blooms, bokeh pollen) with NO sidebar and NO inputs.
  */
 export function buildStandaloneHtml(
   paletteIndexOrOptions: number | StandaloneHtmlOptions = 0,
@@ -36,14 +44,18 @@ export function buildStandaloneHtml(
 
   const palette = PALETTES[opts.paletteIndex ?? 0] ?? PALETTES[0];
   const flowerStyle: FlowerStyle = opts.flowerStyle ?? 'rose';
-  const fontId: FontFamilyId = opts.fontId ?? 'playfair';
+  const fontId: FontFamilyId = opts.fontId ?? 'cormorant';
   const fontOpt = getFontOption(fontId);
   const textStyle: TextRenderStyle = opts.textStyle ?? 'solid';
   const italic = Boolean(opts.italic);
   const glow = Math.max(0, Math.min(1.4, opts.glow ?? 0.6));
-  const density = Math.max(0.5, Math.min(1.5, opts.density ?? 1.0));
+  const density = Math.max(0.5, Math.min(2.5, opts.density ?? 1.0));
   const vinesEnabled = opts.vinesEnabled ?? true;
   const vineLength = Math.max(0.35, Math.min(2.2, opts.vineLength ?? 1.05));
+  const boil = opts.boil ?? true;
+  const boilStrength = Math.max(0, Math.min(2.0, opts.boilStrength ?? 0.4));
+  const formatId: ExportFormatId = opts.formatId ?? 'canvas';
+  const formatPreset = getExportFormatPreset(formatId);
   const rawText = (opts.text ?? 'in bloom').trim() || 'in bloom';
 
   const safeTitle = rawText
@@ -52,8 +64,13 @@ export function buildStandaloneHtml(
     .replace(/>/g, '&gt;')
     .slice(0, 48);
 
+  const isFramedRatio = formatId !== 'canvas';
+  const aspectCss = isFramedRatio
+    ? `aspect-ratio: ${formatPreset.aspectW} / ${formatPreset.aspectH}; width: min(100vw, calc(100dvh * ${formatPreset.aspectW} / ${formatPreset.aspectH})); height: min(100dvh, calc(100vw * ${formatPreset.aspectH} / ${formatPreset.aspectW}));`
+    : 'width: 100%; height: 100%;';
+
   const configJson = JSON.stringify({
-    text: rawText.slice(0, 80),
+    text: rawText.slice(0, 96),
     palette,
     flowerStyle,
     fontFamily: fontOpt.family,
@@ -64,6 +81,9 @@ export function buildStandaloneHtml(
     density,
     vinesEnabled,
     vineLength,
+    boil,
+    boilStrength,
+    formatId,
   }).replace(/</g, '\\u003c');
 
   return `<!doctype html>
@@ -73,9 +93,9 @@ export function buildStandaloneHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${safeTitle} — Type Garden Embed</title>
 <!--
-  Type Garden Embed — Pure Text + Flowers + Glow + Mouse Interaction
-  Zero UI chrome, zero text inputs. Embed directly via <iframe src="..."> or drop
-  the #tg-embed markup + <script> straight into your landing hero.
+  Type Garden Interactive Embed — Format: ${formatPreset.label}
+  Pure Botanical Typography + Curvy Vines + Line Boil + Mouse/Touch Breeze + Double-Tap Blooms.
+  Zero UI chrome, zero text inputs. Drop into an <iframe> or embed #tg-embed directly.
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -85,10 +105,12 @@ export function buildStandaloneHtml(
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: ${palette.bg};
+    display: flex; align-items: center; justify-content: center;
     -webkit-user-select: none; user-select: none;
+    touch-action: manipulation;
   }
   #tg-embed {
-    position: relative; width: 100%; height: 100%;
+    position: relative; ${aspectCss}
     overflow: hidden; background: ${palette.bg};
   }
   .tg-aura {
@@ -96,15 +118,15 @@ export function buildStandaloneHtml(
     will-change: transform;
   }
   #tg-aura-a {
-    width: 66vw; height: 66vw; top: -22vw; left: -14vw;
+    width: 68%; height: 68%; top: -22%; left: -14%;
     animation: tgDriftA 18s ease-in-out infinite;
   }
   #tg-aura-b {
-    width: 64vw; height: 64vw; bottom: -22vw; right: -14vw;
+    width: 66%; height: 66%; bottom: -22%; right: -14%;
     animation: tgDriftB 22s ease-in-out infinite;
   }
   #tg-aura-c {
-    width: 58vw; height: 50vw; top: 20%; left: 22%;
+    width: 58%; height: 50%; top: 22%; left: 21%;
     animation: tgDriftC 25s ease-in-out infinite;
   }
   @keyframes tgDriftA {
@@ -119,13 +141,16 @@ export function buildStandaloneHtml(
     0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
     50% { transform: translate3d(4%, -4%, 0) scale(1.07); }
   }
+  @media (pointer: coarse), (prefers-reduced-motion: reduce) {
+    .tg-aura { animation: none; will-change: auto; }
+  }
   canvas#garden {
     position: absolute; inset: 0; width: 100%; height: 100%; display: block;
   }
 </style>
 </head>
 <body>
-<div id="tg-embed">
+<div id="tg-embed" data-format="${formatPreset.id}">
   <div id="tg-aura-a" class="tg-aura"></div>
   <div id="tg-aura-b" class="tg-aura"></div>
   <div id="tg-aura-c" class="tg-aura"></div>
@@ -181,6 +206,7 @@ export function buildStandaloneHtml(
     return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
   }
   const isLight = lum(PAL.bg) > 0.36;
+  const stemSheen = mixHex(PAL.stem, '#FFFFFF', isLight ? 0.16 : 0.28);
 
   // Mixed chromatic ambient lighting
   const blendMode = isLight ? 'multiply' : 'screen';
@@ -214,6 +240,15 @@ export function buildStandaloneHtml(
     const c = clamp(t, 0, 1);
     return easeOutQuint(c) + Math.sin(c * Math.PI) * 0.055 * (1 - c);
   };
+  function boilOff(seed, now, amp) {
+    if (!CFG.boil || CFG.boilStrength <= 0.01) return { x: 0, y: 0 };
+    const s = clamp(CFG.boilStrength, 0, 2.2);
+    const tick = Math.floor(now / Math.max(48, 96 / (0.82 + s * 0.22)));
+    const h1 = Math.sin(seed * 12.9898 + tick * 78.233) * 43758.5453;
+    const h2 = Math.sin(seed * 39.346 + tick * 19.191) * 28461.1234;
+    const ea = amp * s;
+    return { x: ((h1 - Math.floor(h1)) - 0.5) * 2 * ea, y: ((h2 - Math.floor(h2)) - 0.5) * 2 * ea };
+  }
   function bez(p0, p1, p2, p3, t) {
     const m = 1 - t;
     return {
@@ -232,31 +267,36 @@ export function buildStandaloneHtml(
     return (CFG.italic ? 'italic ' : '') + CFG.fontWeight + ' ' + sz + 'px ' + CFG.fontFamily;
   }
 
-  let W = 800, H = 500, DPR = Math.min(2, window.devicePixelRatio || 1), fontSize = 128;
-  let letters = [], motes = [], perches = [];
+  let W = 800, H = 500, DPR = 1, fontSize = 128;
+  let letters = [], motes = [], perches = [], stamped = [];
   let pointer = null, smoothPtr = null, startAt = performance.now();
+  let lastTap = { time: 0, x: 0, y: 0 };
   const anchorCache = new Map();
 
   function getAnchors(ch) {
     if (anchorCache.has(ch)) return anchorCache.get(ch);
-    const oc = document.createElement('canvas'); oc.width = 200; oc.height = 200;
-    const g = oc.getContext('2d');
-    g.font = canvasFont(130); g.fillStyle = '#fff';
-    const mw = Math.max(24, g.measureText(ch).width);
-    const px = (200 - mw) * 0.5, base = 152;
+    const oc = document.createElement('canvas'); oc.width = 180; oc.height = 180;
+    const g = oc.getContext('2d', { willReadFrequently: true });
+    g.font = canvasFont(120); g.fillStyle = '#fff';
+    const mw = Math.max(22, g.measureText(ch).width);
+    const px = (180 - mw) * 0.5, base = 138;
     g.fillText(ch, px, base);
-    const data = g.getImageData(0, 0, 200, 200).data;
-    const at = (x, y) => (x < 0 || y < 0 || x >= 200 || y >= 200) ? 0 : data[(y * 200 + x) * 4 + 3];
+    const data = g.getImageData(0, 0, 180, 180).data;
+    const at = (x, y) => (x < 0 || y < 0 || x >= 180 || y >= 180) ? 0 : data[(y * 180 + x) * 4 + 3];
     const pts = [];
-    for (let y = 3; y < 197; y += 3) {
-      for (let x = 3; x < 197; x += 3) {
+    for (let y = 3; y < 177; y += 3) {
+      for (let x = 3; x < 177; x += 3) {
         if (at(x, y) < 128) continue;
-        if (at(x-3,y)<128 || at(x+3,y)<128 || at(x,y-3)<128 || at(x,y+3)<128) {
-          pts.push({ u: (x - px) / mw, v: (y - base) / 130 });
+        const l = at(x - 3, y) < 128, r = at(x + 3, y) < 128, u = at(x, y - 3) < 128, d = at(x, y + 3) < 128;
+        if (l || r || u || d) {
+          let nx = (r ? 1 : 0) - (l ? 1 : 0);
+          let ny = (d ? 1 : 0) - (u ? 1 : 0);
+          const mag = Math.hypot(nx, ny) || 1;
+          pts.push({ u: (x - px) / mw, v: (y - base) / 120, nx: nx / mag, ny: ny / mag });
         }
       }
     }
-    const out = pts.length ? pts : [{ u: 0.5, v: -0.6 }, { u: 0.25, v: -0.1 }, { u: 0.75, v: -0.1 }];
+    const out = pts.length ? pts : [{ u: 0.5, v: -0.6, nx: 0, ny: -1 }, { u: 0.25, v: -0.1, nx: -1, ny: 0 }, { u: 0.75, v: -0.1, nx: 1, ny: 0 }];
     anchorCache.set(ch, out);
     return out;
   }
@@ -265,16 +305,20 @@ export function buildStandaloneHtml(
     letters = [];
     const chars = CFG.text.split('');
     let sid = 1;
-    const vineScale = CFG.vinesEnabled ? clamp(0.56 + CFG.vineLength * 0.40, 0.64, 1.38) : 0.78;
+    const vineScale = CFG.vinesEnabled ? clamp(0.60 + CFG.vineLength * 0.36, 0.68, 1.36) : 0.80;
     const nonSpaceCount = chars.filter((c) => c !== ' ').length;
-    const effDensity = CFG.density * clamp(1.06 - nonSpaceCount * 0.022, 0.50, 1.04);
+    const effDensity = CFG.density * clamp(1.06 - nonSpaceCount * 0.016, 0.54, 1.06);
 
     chars.forEach((ch, idx) => {
       const stems = [];
       if (ch !== ' ') {
         const r = rng(hash(ch + ':' + idx + ':' + CFG.text));
         const anchors = getAnchors(ch);
-        const count = clamp(Math.round((1.55 + r() * 1.15) * effDensity), 1, 3);
+        const minCount = CFG.density >= 2.0 ? 4 : CFG.density >= 1.5 ? 3 : CFG.density >= 0.9 ? 2 : 1;
+        const maxCount = CFG.density >= 2.1 ? 7 : CFG.density >= 1.5 ? 5 : 4;
+        const count = clamp(Math.round((1.85 + r() * 1.15) * effDensity), minCount, maxCount);
+        const placed = [];
+
         for (let i = 0; i < count; i++) {
           const modeRoll = (idx + i) % 5;
           let a = anchors[Math.floor(r() * anchors.length)];
@@ -286,63 +330,82 @@ export function buildStandaloneHtml(
             if (upper.length) a = upper[Math.floor(r() * upper.length)];
           }
           const side = a.u < 0.5 ? -1 : 1;
+          const wrapDir = (i + idx) % 2 === 0 ? 1 : -1;
+          const tx = -a.ny * wrapDir, ty = a.nx * wrapDir;
+          const hug = 0.22 + r() * 0.12;
           let rx, ry, c1x, c1y, c2x, c2y;
           if (modeRoll === 0) {
-            // Bottom-wrap climbing vine
             const h = 0.34 + r() * 0.22;
-            rx = -side * (0.20 + r() * 0.20);
+            rx = -side * (0.20 + r() * 0.18);
             ry = -h;
-            c1x = side * (0.44 + r() * 0.16);
-            c1y = 0.16 + r() * 0.10;
-            c2x = -side * (0.38 + r() * 0.16);
-            c2y = -h * 0.58;
-          } else if (modeRoll === 1 && r() < 0.55) {
-            // Gentle under-baseline hanging bloom
-            rx = side * (0.20 + r() * 0.22);
-            ry = 0.20 + r() * 0.18;
-            c1x = -side * (0.20 + r() * 0.14);
-            c1y = ry * 1.24;
-            c2x = rx * 1.12;
-            c2y = ry * 1.08;
+            c1x = tx * hug + side * (0.34 + r() * 0.14);
+            c1y = ty * hug + 0.15 + r() * 0.10;
+            c2x = -side * (0.36 + r() * 0.14);
+            c2y = -h * 0.62;
+          } else if (modeRoll === 1 && r() < 0.58) {
+            rx = side * (0.20 + r() * 0.20);
+            ry = 0.22 + r() * 0.16;
+            c1x = tx * hug - side * (0.18 + r() * 0.12);
+            c1y = ty * hug + ry * 1.18;
+            c2x = rx * 1.14;
+            c2y = ry * 1.06;
           } else if (modeRoll === 3) {
-            // Lateral side flourish
-            rx = side * (0.30 + r() * 0.16);
-            ry = (r() - 0.58) * 0.26;
-            c1x = rx * 0.32;
-            c1y = ry * 0.28 + (r() < 0.5 ? -0.24 : 0.24);
-            c2x = rx * 0.78;
+            rx = side * (0.28 + r() * 0.16);
+            ry = (r() - 0.58) * 0.24;
+            c1x = tx * hug + rx * 0.28;
+            c1y = ty * hug + ry * 0.28 + (r() < 0.5 ? -0.24 : 0.24);
+            c2x = rx * 0.80;
             c2y = ry * 0.74 - (r() < 0.5 ? -0.22 : 0.22);
           } else {
-            // Sweeping upper arch crowning letters
-            rx = side * (0.20 + r() * 0.24);
-            ry = -(0.32 + r() * 0.20);
-            c1x = rx * 0.22 - side * (0.22 + r() * 0.16);
-            c1y = ry * 0.44;
-            c2x = rx * 0.84 + side * (0.20 + r() * 0.16);
-            c2y = ry * 0.90;
+            rx = side * (0.22 + r() * 0.22);
+            ry = -(0.32 + r() * 0.18);
+            c1x = tx * hug + rx * 0.20 - side * (0.20 + r() * 0.14);
+            c1y = ty * hug + ry * 0.42;
+            c2x = rx * 0.84 + side * (0.18 + r() * 0.14);
+            c2y = ry * 0.92;
           }
+
+          // Spaced tip check so blooms fan around letter without clumping
+          let txPos = a.u * 0.55 + rx, tyPos = a.v + ry;
+          if (placed.some((p) => Math.hypot(txPos - p.x, tyPos - p.y) < 0.28)) {
+            const ang = Math.atan2(ry, rx) + (i % 2 === 0 ? 0.75 : -0.75);
+            const len = Math.hypot(rx, ry) || 0.34;
+            rx = Math.cos(ang) * len; ry = Math.sin(ang) * len;
+            c1x = tx * hug + rx * 0.32; c1y = ty * hug + ry * 0.32;
+            c2x = rx * 0.82 - ry * 0.28; c2y = ry * 0.82 + rx * 0.28;
+            txPos = a.u * 0.55 + rx; tyPos = a.v + ry;
+          }
+          placed.push({ x: txPos, y: tyPos });
+
           const variant = CFG.flowerStyle === 'wildflower' ? WILD[sid % WILD.length] : CFG.flowerStyle;
-          const hasFlower = i === 0 ? true : r() < 0.72;
+          const densityExcess = Math.max(0, CFG.density - 1.0);
+          const lenJitter = densityExcess > 0.05
+            ? (0.78 + r() * (0.48 + densityExcess * 0.22))
+            : 0.90 + r() * 0.22;
+          const effVineScale = vineScale * lenJitter;
+          // Mostly blooming stems with very few (~14%) delicate leaf-only shoots
+          const hasFlower = i === 0 ? true : r() >= 0.14;
+
           stems.push({
             id: sid++,
             a,
-            layer: i % 2 === 1 ? 'front' : 'back',
-            rx: rx * vineScale, ry: ry * vineScale,
-            c1x: c1x * vineScale, c1y: c1y * vineScale,
-            c2x: c2x * vineScale, c2y: c2y * vineScale,
-            delay: idx * 62 + i * 95,
-            dur: 740 + r() * 300,
+            layer: i === 0 ? 'front' : 'back',
+            rx: rx * effVineScale, ry: ry * effVineScale,
+            c1x: c1x * effVineScale, c1y: c1y * effVineScale,
+            c2x: c2x * effVineScale, c2y: c2y * effVineScale,
+            delay: idx * 58 + i * 90,
+            dur: 720 + r() * 280,
             hasFlower,
-            flowerSize: 0.145 + r() * 0.075,
+            flowerSize: 0.14 + r() * 0.07,
             rot: r() * Math.PI * 2,
             phase: r() * Math.PI * 2,
             seed: Math.floor(r() * 99999),
             variant,
-            hasTendril: r() < 0.72,
+            hasTendril: r() < 0.76,
             tendrilSide: r() < 0.5 ? -1 : 1,
             leaves: [
-              { t: 0.34, side: 1, sz: 0.12 + r() * 0.045 },
-              { t: 0.64, side: -1, sz: 0.10 + r() * 0.04 }
+              { t: 0.32, side: 1, sz: 0.12 + r() * 0.045, dew: true },
+              { t: 0.62, side: -1, sz: 0.105 + r() * 0.04, dew: false }
             ]
           });
         }
@@ -352,19 +415,76 @@ export function buildStandaloneHtml(
     layout();
   }
 
+  // Multi-line smart word-wrapping layout that adapts to any aspect ratio (1:1, 9:16, 16:9, 21:9, full-bleed)
   function layout() {
-    fontSize = clamp(Math.min(W * 0.15, H * 0.26), 36, 178);
-    ctx.font = canvasFont(fontSize);
-    let totalW = 0;
-    letters.forEach((l) => { l.w = l.ch === ' ' ? fontSize * 0.28 : ctx.measureText(l.ch).width; totalW += l.w; });
-    if (totalW > W * 0.8 && totalW > 0) {
-      fontSize = Math.max(28, fontSize * ((W * 0.8) / totalW));
-      ctx.font = canvasFont(fontSize);
-      totalW = 0;
-      letters.forEach((l) => { l.w = l.ch === ' ' ? fontSize * 0.28 : ctx.measureText(l.ch).width; totalW += l.w; });
+    const aspect = W / Math.max(1, H);
+    const padX = W * (aspect < 0.72 ? 0.115 : aspect > 1.85 ? 0.085 : 0.105);
+    const padY = H * (aspect < 0.72 ? 0.14 : 0.15);
+    const usableW = Math.max(160, W - padX * 2);
+    const usableH = Math.max(140, H - padY * 2);
+
+    const tokens = [];
+    let cur = [];
+    letters.forEach((l) => {
+      if (l.ch === ' ') {
+        if (cur.length) { tokens.push(cur); cur = []; }
+        tokens.push([l]);
+      } else cur.push(l);
+    });
+    if (cur.length) tokens.push(cur);
+
+    const measureAt = (sz) => {
+      ctx.font = canvasFont(sz);
+      const widths = new Map();
+      letters.forEach((l) => {
+        widths.set(l.id, l.ch === ' ' ? sz * 0.30 : Math.max(sz * 0.18, ctx.measureText(l.ch).width));
+      });
+      const lines = [[]];
+      let lw = 0;
+      tokens.forEach((tok) => {
+        const tw = tok.reduce((acc, l) => acc + (widths.get(l.id) || 0), 0);
+        const isSp = tok.length === 1 && tok[0].ch === ' ';
+        if (lines[lines.length - 1].length === 0 && isSp) return;
+        if (lines[lines.length - 1].length > 0 && !isSp && lw + tw > usableW) {
+          lines.push([...tok]);
+          lw = tw;
+        } else {
+          lines[lines.length - 1].push(...tok);
+          lw += tw;
+        }
+      });
+      const lineWidths = lines.map((line) => {
+        let end = line.length;
+        while (end > 0 && line[end - 1].ch === ' ') end--;
+        let s = 0;
+        for (let i = 0; i < end; i++) s += widths.get(line[i].id) || 0;
+        return s;
+      });
+      const widest = Math.max(0, ...lineWidths);
+      const lh = sz * 1.24;
+      return { lines, lineWidths, widths, widest, lh, totalH: lines.length * lh };
+    };
+
+    fontSize = clamp(Math.min(usableW * 0.24, usableH * 0.34), 30, 210);
+    let m = measureAt(fontSize);
+    let guard = 0;
+    while ((m.widest > usableW || m.totalH > usableH * 0.68) && fontSize > 22 && guard < 32) {
+      const sW = m.widest > usableW ? usableW / m.widest : 1;
+      const sH = m.totalH > usableH * 0.68 ? (usableH * 0.68) / m.totalH : 1;
+      fontSize = Math.max(22, fontSize * Math.min(sW, sH) * 0.94);
+      m = measureAt(fontSize);
+      guard++;
     }
-    let cx = (W - totalW) * 0.5, by = H * 0.5 + fontSize * 0.32;
-    letters.forEach((l) => { l.x = cx; l.y = by; cx += l.w; });
+
+    const startY = H * 0.5 - m.totalH * 0.5 + fontSize * 0.84;
+    m.lines.forEach((line, li) => {
+      let cx = (W - m.lineWidths[li]) * 0.5;
+      const by = startY + li * m.lh;
+      line.forEach((l) => {
+        l.w = m.widths.get(l.id) || fontSize * 0.3;
+        l.x = cx; l.y = by; cx += l.w;
+      });
+    });
   }
 
   function drawGlow(x, y, rad, hex, a) {
@@ -594,7 +714,8 @@ export function buildStandaloneHtml(
   function resize() {
     const rect = wrap.getBoundingClientRect();
     W = Math.max(1, rect.width); H = Math.max(1, rect.height);
-    DPR = Math.min(2, window.devicePixelRatio || 1);
+    const isCompact = W < 640;
+    DPR = Math.min(isCompact ? 1.5 : 1.85, window.devicePixelRatio || 1);
     cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     layout();
@@ -622,6 +743,7 @@ export function buildStandaloneHtml(
     backS.length = 0; frontS.length = 0; backF.length = 0; frontF.length = 0;
     perches.length = 0;
     const elapsed = now - startAt;
+    const tSec = now * 0.001;
 
     letters.forEach((l) => {
       if (l.ch === ' ') return;
@@ -629,7 +751,6 @@ export function buildStandaloneHtml(
         const grow = easeOutQuart((elapsed - s.delay) / s.dur);
         if (grow <= 0.02) return;
         const bx = l.x + s.a.u * l.w, by = l.y + s.a.v * fontSize;
-        const tSec = now * 0.001;
         let swX = (Math.sin(tSec * 1.1 - bx * 0.0025 + s.phase) + Math.sin(tSec * 0.62 + s.phase * 1.4) * 0.4) * fontSize * 0.026;
         let swY = Math.cos(tSec * 0.9 + s.phase) * fontSize * 0.012;
         if (smoothPtr) {
@@ -641,14 +762,16 @@ export function buildStandaloneHtml(
             swX += (dx / d) * pull; swY += (dy / d) * pull * 0.72;
           }
         }
+        const j1 = boilOff(s.seed + 1, now, fontSize * 0.005);
+        const j2 = boilOff(s.seed + 7, now, fontSize * 0.0072);
         const p0 = { x: bx, y: by };
-        const p1 = { x: bx + s.c1x * fontSize + swX * 0.36, y: by + s.c1y * fontSize + swY * 0.36 };
-        const p2 = { x: bx + s.c2x * fontSize + swX * 0.78, y: by + s.c2y * fontSize + swY * 0.78 };
-        const p3 = { x: bx + s.rx * fontSize + swX, y: by + s.ry * fontSize + swY };
+        const p1 = { x: bx + s.c1x * fontSize + swX * 0.36 + j1.x, y: by + s.c1y * fontSize + swY * 0.36 + j1.y };
+        const p2 = { x: bx + s.c2x * fontSize + swX * 0.78 + j2.x, y: by + s.c2y * fontSize + swY * 0.78 + j2.y };
+        const p3 = { x: bx + s.rx * fontSize + swX + j2.x, y: by + s.ry * fontSize + swY + j2.y };
         const item = { s, p0, p1, p2, p3, grow };
         (s.layer === 'front' ? frontS : backS).push(item);
 
-        const rawBloom = clamp((grow - 0.52) / 0.48, 0, 1);
+        const rawBloom = clamp((grow - 0.50) / 0.50, 0, 1);
         if (s.hasFlower && rawBloom > 0.02) {
           const tip = bez(p0, p1, p2, p3, grow);
           const tan = bezTan(p0, p1, p2, p3, grow);
@@ -663,8 +786,8 @@ export function buildStandaloneHtml(
       });
     });
 
-    const paintEmbedLeaf = (x, y, ang, len, variant) => {
-      const wf = variant === 'tulip' ? 0.24 : 0.38;
+    const paintEmbedLeaf = (x, y, ang, len, variant, dew) => {
+      const wf = variant === 'tulip' ? 0.24 : variant === 'lotus' ? 0.52 : 0.40;
       const lf = variant === 'tulip' ? len * 1.28 : len;
       ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
       ctx.beginPath(); ctx.moveTo(0, 0);
@@ -675,11 +798,15 @@ export function buildStandaloneHtml(
         ctx.beginPath(); ctx.moveTo(lf * 0.08, 0); ctx.lineTo(lf * 0.86, 0);
         ctx.strokeStyle = rgba(PAL.vein, 0.78); ctx.lineWidth = Math.max(0.8, lf * 0.052); ctx.lineCap = 'round'; ctx.stroke();
       }
+      if (dew && lf > 10) {
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath(); ctx.arc(lf * 0.56, -lf * wf * 0.28, Math.max(1.1, lf * 0.06), 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
     };
 
     const paintStem = ({ s, p0, p1, p2, p3, grow }) => {
-      const steps = 22;
+      const steps = W < 640 ? 16 : 22;
       const stemW = Math.max(2.0, fontSize * 0.017);
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
@@ -687,8 +814,10 @@ export function buildStandaloneHtml(
         if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
       }
       ctx.strokeStyle = PAL.stem; ctx.lineWidth = stemW; ctx.lineCap = 'round'; ctx.stroke();
+      if (CFG.vinesEnabled) {
+        ctx.strokeStyle = rgba(stemSheen, 0.5); ctx.lineWidth = Math.max(0.75, stemW * 0.28); ctx.stroke();
+      }
 
-      // Curved rose thorns on rose / doodle stems
       if (s.variant === 'rose' || s.variant === 'doodle') {
         [0.28, 0.56].forEach((tt, ti) => {
           if (grow < tt + 0.05) return;
@@ -724,14 +853,14 @@ export function buildStandaloneHtml(
         if (grow < lf.t + 0.05) return;
         const pt = bez(p0, p1, p2, p3, lf.t), tan = bezTan(p0, p1, p2, p3, lf.t);
         const len = lf.sz * fontSize * easeFluidBloom(clamp((grow - lf.t) / 0.28, 0, 1));
-        paintEmbedLeaf(pt.x, pt.y, Math.atan2(tan.y, tan.x) + lf.side * 0.65, len, s.variant);
+        paintEmbedLeaf(pt.x, pt.y, Math.atan2(tan.y, tan.x) + lf.side * 0.65, len, s.variant, lf.dew);
       });
       if (!s.hasFlower && grow > 0.42) {
         const tip = bez(p0, p1, p2, p3, grow), tan = bezTan(p0, p1, p2, p3, grow);
         const ang = Math.atan2(tan.y, tan.x);
         const tLen = fontSize * 0.15 * easeFluidBloom(clamp((grow - 0.42) / 0.48, 0, 1));
-        paintEmbedLeaf(tip.x, tip.y, ang - 0.46, tLen, s.variant);
-        paintEmbedLeaf(tip.x, tip.y, ang + 0.50, tLen * 0.88, s.variant);
+        paintEmbedLeaf(tip.x, tip.y, ang - 0.46, tLen, s.variant, false);
+        paintEmbedLeaf(tip.x, tip.y, ang + 0.50, tLen * 0.88, s.variant, false);
       }
     };
     const paintFl = (fl) => {
@@ -781,8 +910,17 @@ export function buildStandaloneHtml(
 
     frontS.forEach(paintStem); frontF.forEach(paintFl);
 
+    // Interactive double-click / double-tap stamped flowers
+    stamped.forEach((sf) => {
+      const p = clamp((now - sf.at) / 480, 0, 1);
+      const sc = easeFluidBloom(p) * (1 + Math.sin(tSec * 2 + sf.seed) * 0.025);
+      ctx.save(); ctx.translate(sf.x, sf.y); ctx.rotate(sf.rot + (1 - p) * -0.4);
+      drawFlower(sf.r * sc, sf.variant, sf.seed);
+      ctx.restore();
+    });
+
     // Floating bokeh pollen
-    if (perches.length && CFG.glow > 0.08 && now - lastMote > 220 && motes.length < 24) {
+    if (perches.length && CFG.glow > 0.08 && now - lastMote > 220 && motes.length < 22) {
       lastMote = now;
       const pk = perches[Math.floor(Math.random() * perches.length)];
       motes.push({
@@ -806,10 +944,32 @@ export function buildStandaloneHtml(
     void dt;
   }
 
+  function spawnStamp(x, y) {
+    if (stamped.length >= 24) stamped.shift();
+    const seed = Math.floor(Math.random() * 99999);
+    const variant = CFG.flowerStyle === 'wildflower' ? WILD[seed % WILD.length] : CFG.flowerStyle;
+    stamped.push({
+      x, y, at: performance.now(),
+      r: clamp(fontSize * (0.12 + Math.random() * 0.05), 12, 26),
+      rot: Math.random() * Math.PI * 2, variant, seed
+    });
+  }
+
+  wrap.addEventListener('pointerdown', (e) => {
+    const r = wrap.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const now = performance.now();
+    if (now - lastTap.time < 340 && Math.hypot(x - lastTap.x, y - lastTap.y) < 42) {
+      spawnStamp(x, y);
+      lastTap.time = 0;
+    } else {
+      lastTap = { time: now, x, y };
+    }
+  });
   wrap.addEventListener('pointermove', (e) => {
     const r = wrap.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    if (pointer && CFG.glow > 0.06 && motes.length < 28 && Math.hypot(x - pointer.x, y - pointer.y) > 12 && Math.random() < 0.28) {
+    if (pointer && CFG.glow > 0.06 && motes.length < 26 && Math.hypot(x - pointer.x, y - pointer.y) > 12 && Math.random() < 0.28) {
       motes.push({
         x: x + (Math.random() - 0.5) * 14, y: y + (Math.random() - 0.5) * 14,
         vx: (x - pointer.x) * 0.025, vy: -0.22 - Math.random() * 0.3,

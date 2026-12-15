@@ -418,6 +418,13 @@ export function GardenLoader({ palette, onSkip }: GardenLoaderProps) {
       clearTimeout(yieldTimer);
       clearCycleTimers();
       window.removeEventListener('resize', handleResize);
+      contourCache.dispose();
+      petals.length = 0;
+      motes.length = 0;
+      witherAsh.length = 0;
+      perches.length = 0;
+      cv.width = 0;
+      cv.height = 0;
     };
   }, []);
 

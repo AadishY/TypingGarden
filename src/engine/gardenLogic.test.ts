@@ -17,25 +17,52 @@ import {
 import {
   CLEAR_DURATION_MS,
   DEFAULT_GARDEN_SETTINGS,
+  WATER_BLOOM_COOLDOWN_MS,
+  WATER_BRANCH_COOLDOWN_MS,
+  WATER_ELONGATION_MAX,
+  WATER_SIDE_FLOWER_COOLDOWN_MS,
+  WATER_SPROUT_COOLDOWN_MS,
   WITHER_DURATION_MS,
   addLetterToGarden,
+  addSpaceToGarden,
+  applyWaterAtPoint,
   clearGarden,
   computeAdaptiveDensity,
+  computeWaterVineStretch,
   createInitialGardenState,
   createRng,
   createStampedFlower,
   createTextWitherParticles,
-  cutStemsForNewGarden,
+  type RoseHole,
+  type WaterDrop,
+  emitWaterStream,
+  emitWaterStreamFromHoles,
   evalCubicBezier,
   evalCubicBezierTangent,
+  evalCubicBezierTangentTo,
+  evalCubicBezierTo,
   fallbackAnchorsForChar,
   findBestPerch,
   generateStemsForLetter,
   getGardenMetrics,
+  getStemWorldCurvePoints,
+  getWateringCanNozzle,
+  getWateringCanPose,
+  getWateringCanRoseHoles,
   pruneFinishedLetters,
+  rebuildGardenForDensity,
+  stepWaterParticles,
   witherGardenCascade,
   witherLastLetter,
 } from './gardenLogic';
+import {
+  clearUserPreferences,
+  getDefaultUserPreferences,
+  loadUserPreferences,
+  sanitizeUserPreferences,
+  saveUserPreferences,
+} from './settingsStorage';
+import { soundEngine } from './soundEngine';
 import {
   computeNeighborConstraint,
   deflectPrevLetterStems,
@@ -58,9 +85,16 @@ import {
 } from './speedTyping';
 import { buildStandaloneHtml } from './standaloneHtml';
 import { buildGardenSVG } from './canvasRenderer';
+import {
+  EXPORT_FORMAT_PRESETS,
+  computeVisualBounds,
+  prepareExportScene,
+  resolveExportDimensions,
+} from './exportFormats';
 
-test('default garden settings disable boil, add sakura, remove line-tulip/lily/bell/sun/orchid, and expose 14 fonts, 8 letter styles (Depth 2nd), 33 themes & 12 flower collections', () => {
-  assert.equal(DEFAULT_GARDEN_SETTINGS.boil, false);
+test('default garden settings enable boil at 40% boilStrength, add sakura, and expose 14 fonts, 8 letter styles (Depth 2nd), 33 themes & 12 flower collections', () => {
+  assert.equal(DEFAULT_GARDEN_SETTINGS.boil, true);
+  assert.equal(DEFAULT_GARDEN_SETTINGS.boilStrength, 0.4);
   assert.equal(DEFAULT_GARDEN_SETTINGS.glow, 0.6);
   assert.equal(DEFAULT_GARDEN_SETTINGS.vinesEnabled, true);
   assert.equal(DEFAULT_GARDEN_SETTINGS.vineLength, 1.0);
@@ -197,7 +231,7 @@ test('animated GIF89a encoder writes valid header, NETSCAPE2.0 loop, delta compr
   assert.ok(ascii.includes('NETSCAPE2.0'));
 });
 
-test('typing grows stems, space cuts stems and starts new garden, backspace withers, enter clears', () => {
+test('typing grows stems, space inserts a normal space without cutting stems, backspace withers, enter clears', () => {
   let state = createInitialGardenState();
 
   const r1 = addLetterToGarden(state, 'h', fallbackAnchorsForChar('h'), 1000, DEFAULT_GARDEN_SETTINGS);
@@ -209,11 +243,10 @@ test('typing grows stems, space cuts stems and starts new garden, backspace with
   assert.equal(getGardenMetrics(state).text, 'hi');
   assert.equal(getGardenMetrics(state).gardenCount, 1);
 
-  const cutRes = cutStemsForNewGarden(state, 1200);
-  state = cutRes.state;
-  assert.ok(cutRes.cutCount >= 2);
-  assert.equal(state.currentGardenId, 2);
-  assert.equal(state.letters[0].stems.every((s) => s.cut), true);
+  const spaceRes = addSpaceToGarden(state, 1200);
+  state = spaceRes.state;
+  assert.equal(spaceRes.cutCount, 0, 'normal space must not cut any stems');
+  assert.equal(state.letters[0].stems.every((s) => !s.cut), true, 'existing stems must remain uncut after space');
 
   state = addLetterToGarden(state, 'r', fallbackAnchorsForChar('r'), 1300, DEFAULT_GARDEN_SETTINGS).state;
   state = addLetterToGarden(state, 'o', fallbackAnchorsForChar('o'), 1400, DEFAULT_GARDEN_SETTINGS).state;
@@ -221,8 +254,7 @@ test('typing grows stems, space cuts stems and starts new garden, backspace with
   const metrics = getGardenMetrics(state);
   assert.equal(metrics.text, 'hi ro');
   assert.equal(metrics.wordCount, 2);
-  assert.equal(metrics.gardenCount, 2);
-  assert.equal(state.letters[state.letters.length - 1].stems.every((s) => !s.cut), true);
+  assert.equal(state.letters.every((l) => l.stems.every((s) => !s.cut)), true);
 
   const witherRes = witherLastLetter(state, 1500);
   state = witherRes.state;
@@ -266,11 +298,11 @@ test('stems exhibit pronounced sinuous curvature and text withering emits ash or
   let state = createInitialGardenState();
   for (const ch of 'yoou hyyyy') {
     state = ch === ' '
-      ? cutStemsForNewGarden(state, 1000).state
+      ? addSpaceToGarden(state, 1000).state
       : addLetterToGarden(state, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
   }
   const stems = state.letters.flatMap((l) => l.stems);
-  assert.ok(stems.length >= 12 && stems.length <= 26, `expected lush balanced stem count (12..26), got ${stems.length}`);
+  assert.ok(stems.length >= 12 && stems.length <= 32, `expected lush balanced stem count (12..32), got ${stems.length}`);
 
   // Verify stems have substantial perpendicular Bezier bend (truly curvy, not straight lines)
   const curvatures = stems.map((s) => {
@@ -280,7 +312,7 @@ test('stems exhibit pronounced sinuous curvature and text withering emits ash or
     return Math.max(perpDist1, perpDist2) / len;
   });
   const avgCurvature = curvatures.reduce((a, b) => a + b, 0) / curvatures.length;
-  assert.ok(avgCurvature > 0.35, `expected pronounced sinuous stem curvature (>0.35), got ${avgCurvature.toFixed(3)}`);
+  assert.ok(avgCurvature > 0.42, `expected pronounced letter-rounding sinuous stem curvature (>0.42), got ${avgCurvature.toFixed(3)}`);
 
   // Verify multiple botanical curve archetypes are generated across a phrase
   const styles = new Set(stems.map((s) => s.curveStyle));
@@ -345,7 +377,7 @@ test('stems exhibit pronounced sinuous curvature and text withering emits ash or
   let inBloomState = createInitialGardenState();
   for (const ch of 'in bloom') {
     inBloomState = ch === ' '
-      ? cutStemsForNewGarden(inBloomState, 1000).state
+      ? addSpaceToGarden(inBloomState, 1000).state
       : addLetterToGarden(inBloomState, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
   }
   const inBloomStems = inBloomState.letters.flatMap((l) => l.stems);
@@ -354,7 +386,7 @@ test('stems exhibit pronounced sinuous curvature and text withering emits ash or
     'every stem on "in bloom" should stay compact and balanced (<=0.56)'
   );
 
-  // Verify default 1.0 density grows lushly on "paper" (~2-3 stems/letter, majority blooming & upper/side balanced)
+  // Verify default 1.0 density favors leaves & curling veins with lighter flower density, while 2.5x is much denser
   let paperState = createInitialGardenState();
   for (const ch of 'paper') {
     paperState = addLetterToGarden(
@@ -366,24 +398,65 @@ test('stems exhibit pronounced sinuous curvature and text withering emits ash or
     ).state;
   }
   const paperStems = paperState.letters.flatMap((l) => l.stems);
+  const paperBlooms = paperStems.filter((s) => s.hasFlower);
+  const paperLeafy = paperStems.filter((s) => !s.hasFlower);
+  const paperLeavesTotal = paperStems.reduce((sum, s) => sum + s.leaves.length, 0);
   assert.ok(
-    paperStems.length >= 8 && paperStems.length <= 15,
-    `default density=1.0 on "paper" should be lush (8..15 stems), got ${paperStems.length}`
+    paperStems.length >= 9 && paperStems.length <= 18,
+    `default density=1.0 on "paper" should have balanced vine structure (9..18 stems), got ${paperStems.length}`
   );
   assert.ok(
-    paperStems.filter((s) => s.hasFlower).length >= 6,
-    'word "paper" should bloom richly across its letters'
+    paperBlooms.length >= Math.ceil(paperStems.length * 0.65) && paperLeafy.length <= Math.ceil(paperStems.length * 0.35),
+    `default 1.0x should favor blooms (${paperBlooms.length}) with only very few empty leafy stems (${paperLeafy.length})`
+  );
+  assert.ok(
+    paperLeavesTotal >= paperStems.length * 1.5,
+    `default 1.0x should carry lush leaves along veins (leaves=${paperLeavesTotal}, stems=${paperStems.length})`
   );
   assert.ok(
     paperStems.filter((s) => s.reachY < 0.05).length > paperStems.filter((s) => s.reachY > 0.12).length,
     'word "paper" should keep most blooms crowning/beside letters rather than mostly in bottom'
   );
 
+  let densePaperState = createInitialGardenState();
+  const maxDenseSettings = { ...DEFAULT_GARDEN_SETTINGS, density: 2.5 };
+  for (const ch of 'paper') {
+    densePaperState = addLetterToGarden(
+      densePaperState,
+      ch,
+      fallbackAnchorsForChar(ch),
+      1000,
+      maxDenseSettings
+    ).state;
+  }
+  const densePaperStems = densePaperState.letters.flatMap((l) => l.stems);
+  assert.ok(
+    densePaperStems.length >= paperStems.length * 1.7,
+    `2.5x max density should be dramatically denser (${densePaperStems.length} vs ${paperStems.length})`
+  );
+  const paperLens = paperStems.map((s) => Math.hypot(s.reachX, s.reachY));
+  const denseLens = densePaperStems.map((s) => Math.hypot(s.reachX, s.reachY));
+  const paperSpread = Math.max(...paperLens) - Math.min(...paperLens);
+  const denseSpread = Math.max(...denseLens) - Math.min(...denseLens);
+  assert.ok(
+    denseSpread > paperSpread && denseSpread >= 0.24,
+    `increasing density to 2.5x should widen stem length randomness (denseSpread=${denseSpread.toFixed(3)} vs base=${paperSpread.toFixed(3)})`
+  );
+  assert.ok(
+    denseLens.some((l) => l < 0.34) && denseLens.some((l) => l > 0.50),
+    '2.5x density should mix short intimate shoots (<0.34) with sweeping long vines (>0.50)'
+  );
+  const denseLeafyCount = densePaperStems.filter((s) => !s.hasFlower).length;
+  assert.ok(
+    denseLeafyCount >= 1 && denseLeafyCount <= Math.ceil(densePaperStems.length * 0.40),
+    `2.5x density should keep very few empty leaf-only shoots alongside rich blooms (leafy=${denseLeafyCount}/${densePaperStems.length})`
+  );
+
   // Verify multi-line Speed mode STILL produces downward/side blooms (not all on top!)
   let speedState = createInitialGardenState();
   for (const ch of 'wild roses climb the quiet stone wall at dusk') {
     speedState = ch === ' '
-      ? cutStemsForNewGarden(speedState, 1000).state
+      ? addSpaceToGarden(speedState, 1000).state
       : addLetterToGarden(speedState, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
   }
   const laterSpeedStems = speedState.letters.slice(18).flatMap((l) => l.stems);
@@ -401,19 +474,23 @@ test('stems exhibit pronounced sinuous curvature and text withering emits ash or
   assert.equal(backspaced.withered?.recoilVy, 0);
 });
 
-test('adaptive density attenuates smoothly for longer sentences to preserve legibility', () => {
+test('adaptive density scales smoothly up to 2.5x max and attenuates for longer sentences', () => {
   const shortScale = computeAdaptiveDensity(1.0, 5);
   const mediumScale = computeAdaptiveDensity(1.0, 20);
   const longScale = computeAdaptiveDensity(1.0, 45);
+  const maxScale = computeAdaptiveDensity(2.5, 5);
 
   assert.ok(shortScale >= 0.9 && shortScale <= 1.0);
   assert.ok(mediumScale < shortScale);
   assert.ok(longScale < mediumScale);
   assert.ok(longScale >= 0.44);
+  assert.ok(maxScale >= 2.2 && maxScale <= 2.5);
 
   const anchors = fallbackAnchorsForChar('A');
   const shortStems = generateStemsForLetter(anchors, 77, 1.0, 'wildflower', 1, 5);
+  const denseStems = generateStemsForLetter(anchors, 77, 2.5, 'wildflower', 1, 5);
   const longStems = generateStemsForLetter(anchors, 77, 1.0, 'wildflower', 1, 45);
+  assert.ok(denseStems.length > shortStems.length, '2.5x density should spawn significantly more stems than 1.0x');
   assert.ok(shortStems.length >= longStems.length);
   assert.ok(longStems.length >= 1);
 });
@@ -605,7 +682,7 @@ test('type and speed modes start with larger display typography and dynamically 
   let typeLong = createInitialGardenState();
   for (const ch of 'in bloom under twilight') {
     typeLong = ch === ' '
-      ? cutStemsForNewGarden(typeLong, 1000).state
+      ? addSpaceToGarden(typeLong, 1000).state
       : addLetterToGarden(typeLong, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
   }
   const longLayout = computeGardenLayout(mockCtx, typeLong.letters, 1440, 900);
@@ -624,7 +701,7 @@ test('type and speed modes start with larger display typography and dynamically 
   let speedLate = createInitialGardenState();
   for (const ch of 'wild roses climb the quiet stone') {
     speedLate = ch === ' '
-      ? cutStemsForNewGarden(speedLate, 1000).state
+      ? addSpaceToGarden(speedLate, 1000).state
       : addLetterToGarden(speedLate, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
   }
   const speedLateLayout = computeGardenLayout(mockCtx, speedLate.letters, 1440, 900, false, undefined, sentence);
@@ -746,7 +823,7 @@ test('words mix blooming stems with leafy vine shoots, and SVG/HTML exports incl
   let state = createInitialGardenState();
   for (const ch of 'roses in twilight') {
     state = ch === ' '
-      ? cutStemsForNewGarden(state, 1000).state
+      ? addSpaceToGarden(state, 1000).state
       : addLetterToGarden(
           state,
           ch,
@@ -758,8 +835,11 @@ test('words mix blooming stems with leafy vine shoots, and SVG/HTML exports incl
   const allStems = state.letters.flatMap((l) => l.stems);
   const bloomingStems = allStems.filter((s) => s.hasFlower);
   const leafyShoots = allStems.filter((s) => !s.hasFlower);
-  assert.ok(bloomingStems.length >= 10, `expected abundant blooming stems, got ${bloomingStems.length}`);
-  assert.ok(leafyShoots.length >= 2, `expected pure leafy vine shoots alongside flowers, got ${leafyShoots.length}`);
+  assert.ok(bloomingStems.length >= Math.floor(allStems.length * 0.70), `expected mostly blooming stems, got ${bloomingStems.length}/${allStems.length}`);
+  assert.ok(
+    leafyShoots.length >= 1 && leafyShoots.length <= Math.ceil(allStems.length * 0.30),
+    `expected very few empty leaf-only vine shoots at 1.0x density, got ${leafyShoots.length}/${allStems.length}`
+  );
 
   state.letters.forEach((l, idx) => {
     l.x = 100 + idx * 60;
@@ -786,3 +866,583 @@ test('words mix blooming stems with leafy vine shoots, and SVG/HTML exports incl
   assert.ok(htmlDefault.includes('"glow":0.6'), 'standalone HTML embed should default glow to 60%');
   assert.ok(htmlDefault.includes('paintEmbedLeaf'), 'standalone HTML embed should render forked terminal leaves');
 });
+
+test('watering can emits a single coherent down-left stream, adds dynamic leaves, branches leafy shoots, and sprouts vines below letters', () => {
+  const nozzleRest = getWateringCanNozzle(400, 300, -0.12, 1);
+  const nozzlePour = getWateringCanNozzle(400, 300, -0.64, 1);
+  assert.ok(nozzlePour.y > nozzleRest.y, 'tilting the watering can should lower its rose nozzle');
+  assert.ok(nozzlePour.dirY > nozzleRest.dirY, 'tilting should aim the water stream more downward');
+
+  const pose = getWateringCanPose(
+    { x: 400, y: 300, tilt: -0.64, pouring: true, visible: true, isTouch: false, pourBlend: 1 },
+    1000
+  );
+  const holes = getWateringCanRoseHoles(pose.x, pose.y, pose.tilt, pose.scale);
+  assert.equal(holes.length, 5, 'brass sprinkler rose should expose 5 exact world-space holes');
+  for (const h of holes) {
+    assert.ok(h.dirX < -0.1 && h.dirY > 0.85, 'all 5 pouring jets must travel coherently down-left with gravity');
+  }
+
+  const holeDrops = emitWaterStreamFromHoles(holes, 5, 42);
+  assert.equal(holeDrops.length, 5);
+  for (const d of holeDrops) {
+    assert.ok(d.vx < 0 && d.vy > 100, 'emitted droplets from rose holes must align with the coherent down-left stream');
+  }
+
+  const drops = emitWaterStream(nozzlePour.x, nozzlePour.y, nozzlePour.dirX, nozzlePour.dirY, 6, 42);
+  assert.equal(drops.length, 6);
+  const initialY = drops[0].y;
+  const splashes = [
+    { x: 350, y: 360, vx: 0, vy: 0, radius: 3, maxRadius: 20, life: 0, maxLife: 0.4, kind: 'ring' as const },
+  ];
+  stepWaterParticles(drops, splashes, 0.05, 900);
+  assert.ok(drops[0].y > initialY, 'gravity should carry water drops downward');
+  assert.ok(splashes[0].radius > 3, 'water impact splash rings should expand smoothly');
+
+  // Build a letter with a known position and verify hydration, elongation, dynamic leaves, and continuation branching
+  let state = createInitialGardenState();
+  state = addLetterToGarden(state, 'b', fallbackAnchorsForChar('b'), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  const letter = state.letters[0];
+  letter.x = 400;
+  letter.y = 420;
+  letter.width = 90;
+  letter.layoutInitialized = true;
+  // Start with 1 eligible leafy shoot (id % 3 === 0) with 1 initial leaf so letterFlowerCount stays under cap
+  letter.stems = [letter.stems[0]];
+  letter.stems[0].id = 300;
+  letter.stems[0].hasFlower = false;
+  letter.stems[0].leaves = letter.stems[0].leaves.slice(0, 1);
+  const initialLeafCount = letter.stems[0].leaves.length;
+
+  const fontSize = 140;
+  const basePtsBefore = getStemWorldCurvePoints(letter, letter.stems[0], fontSize, true);
+  const lenBefore = Math.hypot(basePtsBefore.p3.x - basePtsBefore.p0.x, basePtsBefore.p3.y - basePtsBefore.p0.y);
+
+  let totalHydrated = 0;
+  let totalBloomed = 0;
+  let totalBranched = 0;
+  let totalLeavesAdded = 0;
+  let totalSideFlowersAdded = 0;
+  let nowT = 2000;
+
+  // Stage 1 (initial watering): elongates stem, sprouts leaves & branches first without immediately bursting flowers
+  for (let step = 0; step < 3; step++) {
+    const livePts = getStemWorldCurvePoints(letter, letter.stems[0], fontSize, true);
+    const res = applyWaterAtPoint(
+      state,
+      fontSize,
+      livePts.p3.x,
+      livePts.p3.y,
+      nowT,
+      DEFAULT_GARDEN_SETTINGS,
+      fallbackAnchorsForChar
+    );
+    totalHydrated += res.hydratedCount;
+    totalBloomed += res.bloomedCount;
+    totalBranched += res.branchedCount;
+    totalLeavesAdded += res.leavesAddedCount;
+    totalSideFlowersAdded += res.sideFlowersAddedCount;
+    for (const s of letter.stems) {
+      s.waterLevel = s.targetWaterLevel ?? 0;
+    }
+    nowT += WATER_BRANCH_COOLDOWN_MS + 40;
+  }
+  assert.equal(
+    letter.stems[0].hasFlower,
+    false,
+    'first stage of watering should grow stems and leaves first before unlocking terminal flowers'
+  );
+  assert.equal(totalSideFlowersAdded, 0, 'first stage of watering should not immediately flood side flowers');
+  assert.ok(totalLeavesAdded >= 1, 'first stage of watering should sprout fresh leaves along the stem');
+
+  // Stage 2 (watering again): gradually coaxes terminal bloom and at most 1 sparse side flower without flooding
+  const stage2StepMs = Math.max(WATER_BLOOM_COOLDOWN_MS, WATER_SIDE_FLOWER_COOLDOWN_MS) + 80;
+  for (let step = 0; step < 8; step++) {
+    const livePts = getStemWorldCurvePoints(letter, letter.stems[0], fontSize, true);
+    const res = applyWaterAtPoint(
+      state,
+      fontSize,
+      livePts.p3.x,
+      livePts.p3.y,
+      nowT,
+      DEFAULT_GARDEN_SETTINGS,
+      fallbackAnchorsForChar
+    );
+    totalHydrated += res.hydratedCount;
+    totalBloomed += res.bloomedCount;
+    totalBranched += res.branchedCount;
+    totalLeavesAdded += res.leavesAddedCount;
+    totalSideFlowersAdded += res.sideFlowersAddedCount;
+    for (const s of letter.stems) {
+      s.waterLevel = s.targetWaterLevel ?? 0;
+    }
+    nowT += stage2StepMs;
+  }
+  assert.ok(totalHydrated >= 10, 'pouring water near a stem should hydrate it');
+  assert.ok((letter.stems[0].targetWaterLevel ?? 0) > 1.5, 'continuous watering should hydrate past 1.5 without cap');
+  assert.ok(
+    computeWaterVineStretch(2.4) > computeWaterVineStretch(1.0),
+    'computeWaterVineStretch should keep elongating smoothly past waterLevel 1.0'
+  );
+  assert.ok(
+    totalLeavesAdded >= 1 && letter.stems[0].leaves.length > initialLeafCount,
+    'watering a stem should dynamically sprout fresh leaves along it'
+  );
+  assert.ok(
+    (letter.stems[0].sideFlowers?.length ?? 0) <= 1,
+    'each watered stem should grow at most 1 sparse side flower'
+  );
+  assert.ok(
+    letter.stems[0].leaves.some((lf) => typeof lf.bornAt === 'number' && lf.bornAt >= 2000),
+    'dynamically added leaves should record bornAt for smooth pop-in animation'
+  );
+  assert.equal(letter.stems[0].hasFlower, true, 'deeply hydrated eligible leafy shoot should bloom on re-watering');
+  assert.ok(totalBloomed >= 1 && (letter.stems[0].bloomUnlockedAt ?? 0) > 0);
+  assert.equal(letter.stems[0].leaves[0].hasDewdrop, true, 'watered leaves should gain dewdrops');
+
+  // Verify real outward elongation on watered stem
+  const basePtsAfter = getStemWorldCurvePoints(letter, letter.stems[0], fontSize, true);
+  const lenAfter = Math.hypot(basePtsAfter.p3.x - basePtsAfter.p0.x, basePtsAfter.p3.y - basePtsAfter.p0.y);
+  assert.ok(
+    lenAfter > lenBefore * (1 + WATER_ELONGATION_MAX * 0.7),
+    `watered stem should noticeably elongate outward (before=${lenBefore.toFixed(1)}, after=${lenAfter.toFixed(1)})`
+  );
+
+  // Verify continuation branch stems sprouted directly from the watered stem!
+  const branches = letter.stems.filter((s) => s.parentStemId === letter.stems[0].id);
+  assert.ok(totalBranched >= 1 && branches.length >= 1, 'watered stem should grow continuation branch stems');
+  const branch = branches[0];
+  assert.equal(branch.branchDepth, 1, 'first continuation branch should have branchDepth 1');
+  assert.ok((branch.parentAttachT ?? 0) >= 0.48 && (branch.parentAttachT ?? 0) <= 0.96);
+  assert.ok(branch.growDelay >= 1000, 'continuation branch should animate smoothly from the moment it sprouts');
+  const expectedAttach = evalCubicBezier(
+    basePtsAfter.p0,
+    basePtsAfter.p1,
+    basePtsAfter.p2,
+    basePtsAfter.p3,
+    branch.parentAttachT ?? 0.8
+  );
+  const branchPts = getStemWorldCurvePoints(letter, branch, fontSize, true);
+  assert.ok(
+    Math.hypot(branchPts.p0.x - expectedAttach.x, branchPts.p0.y - expectedAttach.y) < 0.01,
+    'continuation branch root must remain attached to its parent stem curve'
+  );
+
+  // Verify pouring water BELOW a letter sprouts a graceful cascading downward stem from its bottom edge!
+  let belowState = createInitialGardenState();
+  belowState = addLetterToGarden(belowState, 'm', fallbackAnchorsForChar('m'), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  const mLetter = belowState.letters[0];
+  mLetter.x = 460;
+  mLetter.y = 420;
+  mLetter.width = 112;
+  mLetter.layoutInitialized = true;
+  // Keep only 1 top stem so bottom edge is completely clear
+  mLetter.stems = [mLetter.stems[0]];
+  mLetter.stems[0].anchor = { u: 0.5, v: -0.70, nx: 0, ny: -1 };
+  const belowX = mLetter.x + mLetter.width * 0.5;
+  const belowY = mLetter.y + fontSize * 0.36;
+  const belowRes = applyWaterAtPoint(
+    belowState,
+    fontSize,
+    belowX,
+    belowY,
+    2600,
+    DEFAULT_GARDEN_SETTINGS,
+    fallbackAnchorsForChar
+  );
+  assert.ok(belowRes.sproutedCount >= 1, 'pouring water below a letter should sprout a hanging vine from below');
+  const hangingStem = mLetter.stems.find((s, idx) => idx > 0 && s.parentStemId == null);
+  assert.ok(hangingStem, 'below-letter pour should add a bottom-anchored root stem');
+  assert.ok(hangingStem.reachY > 0.20, `below-letter stem should cascade downward (reachY=${hangingStem.reachY.toFixed(2)})`);
+  assert.ok(hangingStem.anchor.v >= -0.18, `below-letter stem should anchor near the bottom edge (v=${hangingStem.anchor.v.toFixed(2)})`);
+
+  // Verify watering an OPEN bare spot on a letter sprouts a fresh root stem cleanly near the poured spot
+  let openState = createInitialGardenState();
+  openState = addLetterToGarden(openState, 'o', fallbackAnchorsForChar('o'), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  const oLetter = openState.letters[0];
+  oLetter.x = 500;
+  oLetter.y = 420;
+  oLetter.width = 96;
+  oLetter.layoutInitialized = true;
+  oLetter.stems = [oLetter.stems[0]];
+  oLetter.stems[0].anchor = { u: 0.5, v: -0.72, nx: 0, ny: -1 };
+  const bottomOpenX = oLetter.x + oLetter.width * 0.5;
+  const bottomOpenY = oLetter.y - fontSize * 0.04;
+  const openRes = applyWaterAtPoint(
+    openState,
+    fontSize,
+    bottomOpenX,
+    bottomOpenY,
+    2500,
+    DEFAULT_GARDEN_SETTINGS,
+    fallbackAnchorsForChar
+  );
+  assert.ok(openRes.sproutedCount >= 1, 'pouring water onto bare open space on a letter should sprout a stem there');
+  const openRoot = oLetter.stems.find((s, idx) => idx > 0 && s.parentStemId == null);
+  assert.ok(openRoot, 'open-space pour should create a root stem on the letter');
+  assert.ok(
+    Math.hypot(openRoot.anchor.u - 0.5, openRoot.anchor.v - -0.72) >= 0.22,
+    'open-space sprout should stay well separated from existing stem roots'
+  );
+
+  // Repeated continuous watering grows lush vines & leaves while pacing flowers tastefully (never flooding!)
+  let capT = 3200;
+  for (let cycle = 0; cycle < 18; cycle++) {
+    const px = oLetter.x + ((cycle % 3) * 0.4 + 0.1) * oLetter.width;
+    const py = oLetter.y - ((cycle % 4) * 0.22 - 0.18) * fontSize;
+    applyWaterAtPoint(openState, fontSize, px, py, capT, DEFAULT_GARDEN_SETTINGS, fallbackAnchorsForChar);
+    for (const s of oLetter.stems) s.waterLevel = s.targetWaterLevel ?? 0;
+    capT += Math.max(WATER_SPROUT_COOLDOWN_MS, WATER_BRANCH_COOLDOWN_MS) + 180;
+  }
+  const wateredSideFlowers = oLetter.stems.reduce((sum, s) => sum + (s.sideFlowers?.length ?? 0), 0);
+  const wateredTerminalBlooms = oLetter.stems.filter((s) => s.hasFlower).length;
+  const wateredTotalBlooms = wateredTerminalBlooms + wateredSideFlowers;
+  const wateredLeafy = oLetter.stems.filter((s) => !s.hasFlower).length;
+  assert.ok(
+    oLetter.stems.length > 7,
+    `unlimited watering should grow past the old 7-stem cap (got ${oLetter.stems.length})`
+  );
+  assert.ok(wateredLeafy >= 5, `watered letter should grow predominantly lush leafy stems (got ${wateredLeafy}/${oLetter.stems.length})`);
+  assert.ok(
+    oLetter.stems.every((s) => (s.sideFlowers?.length ?? 0) <= 1),
+    'each watered stem should cap side flowers to at most 1 so letters are never flooded'
+  );
+  assert.ok(
+    wateredTotalBlooms <= Math.ceil(oLetter.stems.length * 0.45) + 2,
+    `repeated watering should keep flowers sparse and tasteful (blooms=${wateredTotalBlooms}, stems=${oLetter.stems.length})`
+  );
+
+  // Verify refined leaf placement invariants across a sample word
+  let leafState = createInitialGardenState();
+  for (const ch of 'garden') {
+    leafState = addLetterToGarden(leafState, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  for (const l of leafState.letters) {
+    for (const s of l.stems) {
+      for (let i = 0; i < s.leaves.length; i++) {
+        const lf = s.leaves[i];
+        assert.ok(lf.t >= 0.24 - 1e-6, `leaf t=${lf.t} should stay clear of letter root`);
+        assert.ok(
+          lf.t <= (s.hasFlower ? 0.70 : 0.76) + 1e-6,
+          `leaf t=${lf.t} should stay clear of flower head`
+        );
+        if (i > 0) {
+          assert.ok(
+            lf.t - s.leaves[i - 1].t >= 0.18,
+            `consecutive leaves on same stem should not overlap (gap=${(lf.t - s.leaves[i - 1].t).toFixed(3)})`
+          );
+          assert.notEqual(lf.side, s.leaves[i - 1].side, 'consecutive leaves should alternate sides cleanly');
+        }
+      }
+    }
+  }
+});
+
+test('live density rebuild updates all active letters smoothly from 0.5x to 2.5x while preserving watered branches', () => {
+  let state = createInitialGardenState();
+  for (const ch of 'in bloom') {
+    state = ch === ' '
+      ? addSpaceToGarden(state, 1000).state
+      : addLetterToGarden(state, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  const baseCount = state.letters.reduce((sum, l) => sum + l.stems.length, 0);
+
+  // Add a mock watered continuation branch on letter 'b' to confirm live density preserves it
+  const bLetter = state.letters.find((l) => l.char === 'b')!;
+  const branchClone = {
+    ...bLetter.stems[0],
+    id: 99999,
+    parentStemId: bLetter.stems[0].id,
+    parentAttachT: 0.72,
+    branchDepth: 1,
+  };
+  bLetter.stems.push(branchClone);
+
+  const lowChanged = rebuildGardenForDensity(state, 0.5, DEFAULT_GARDEN_SETTINGS, fallbackAnchorsForChar, 2000);
+  assert.equal(lowChanged, true);
+  const lowCount = state.letters.reduce((sum, l) => sum + l.stems.length, 0);
+  assert.ok(lowCount < baseCount, `0.5x density should noticeably thin stems (${lowCount} vs ${baseCount})`);
+  assert.equal(bLetter.stems.some((s) => s.id === 99999), true, 'watered continuation branch must be preserved on live density change');
+
+  const highChanged = rebuildGardenForDensity(state, 2.5, DEFAULT_GARDEN_SETTINGS, fallbackAnchorsForChar, 2500);
+  assert.equal(highChanged, true);
+  const highCount = state.letters.reduce((sum, l) => sum + l.stems.length, 0);
+  assert.ok(highCount > baseCount * 1.6, `2.5x density should live-grow dramatically denser stems (${highCount} vs ${baseCount})`);
+  assert.equal(bLetter.stems.some((s) => s.id === 99999), true);
+});
+
+test('user preferences storage persists, validates malformed values, resets cleanly, and sound engine stays SSR-safe', () => {
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+  };
+
+  const defaults = getDefaultUserPreferences();
+  assert.equal(defaults.settings.boil, true);
+  assert.equal(defaults.settings.boilStrength, 0.4);
+  assert.equal(defaults.paletteIndex, 0);
+  assert.equal(defaults.soundMuted, false);
+
+  saveUserPreferences(
+    {
+      settings: {
+        ...DEFAULT_GARDEN_SETTINGS,
+        density: 2.2,
+        boil: false,
+        boilStrength: 1.25,
+        flowerStyle: 'sakura',
+        fontId: 'playfair',
+        glow: 0.9,
+      },
+      paletteIndex: 4,
+      soundMuted: true,
+    },
+    mockStorage
+  );
+
+  const loaded = loadUserPreferences(mockStorage);
+  assert.equal(loaded.settings.density, 2.2);
+  assert.equal(loaded.settings.boil, false);
+  assert.equal(loaded.settings.boilStrength, 1.25);
+  assert.equal(loaded.settings.flowerStyle, 'sakura');
+  assert.equal(loaded.settings.fontId, 'playfair');
+  assert.equal(loaded.paletteIndex, 4);
+  assert.equal(loaded.soundMuted, true);
+
+  // Clamping & fallback for corrupt/out-of-range storage data
+  const sanitized = sanitizeUserPreferences({
+    settings: { density: 99, boilStrength: -5, flowerStyle: 'invalid', fontId: 'nope', glow: 9 },
+    paletteIndex: 999,
+    soundMuted: 'bad',
+  });
+  assert.equal(sanitized.settings.density, 2.5);
+  assert.equal(sanitized.settings.boilStrength, 0.1);
+  assert.equal(sanitized.settings.flowerStyle, DEFAULT_GARDEN_SETTINGS.flowerStyle);
+  assert.equal(sanitized.settings.fontId, DEFAULT_GARDEN_SETTINGS.fontId);
+  assert.equal(sanitized.paletteIndex, PALETTES.length - 1);
+  assert.equal(sanitized.soundMuted, false);
+
+  clearUserPreferences(mockStorage);
+  const afterReset = loadUserPreferences(mockStorage);
+  assert.deepEqual(afterReset, defaults);
+
+  // Sound engine must track mute state and be safe in Node/SSR
+  soundEngine.setMuted(true);
+  assert.equal(soundEngine.isMuted(), true);
+  soundEngine.playTypeAndGrow('a');
+  soundEngine.playFlowerBloom(0.8, 0.1);
+  soundEngine.startWatering();
+  soundEngine.stopWatering();
+  soundEngine.playWither();
+  soundEngine.playClearAll();
+  soundEngine.setMuted(false);
+  assert.equal(soundEngine.isMuted(), false);
+  soundEngine.playFlowerBloom(0.6);
+});
+
+test('multi-ratio PNG/SVG/HTML export system re-layouts text and bounds cleanly across 1:1, 9:16, 16:9, and 21:9', () => {
+  assert.ok(EXPORT_FORMAT_PRESETS.length >= 8);
+  const d916 = resolveExportDimensions('9:16', 1440, 900);
+  assert.equal(d916.width, 1080);
+  assert.equal(d916.height, 1920);
+  assert.equal(d916.fileSlug, '9x16');
+
+  const d219 = resolveExportDimensions('21:9', 390, 844);
+  assert.equal(d219.width, 2100);
+  assert.equal(d219.height, 900);
+
+  // Build sample phrase
+  let state = createInitialGardenState();
+  for (const ch of 'wild botanical garden') {
+    state =
+      ch === ' '
+        ? addSpaceToGarden(state, 1000).state
+        : addLetterToGarden(state, ch, fallbackAnchorsForChar(ch), 1000, DEFAULT_GARDEN_SETTINGS).state;
+  }
+  const snapshotBefore = state.letters.map((l) => ({ x: l.x, y: l.y }));
+  const stamped = [
+    createStampedFlower(1, 700, 420, 2000, 140, 'sakura'),
+  ];
+
+  const mockCtx = {
+    font: '',
+    measureText: (t: string) => ({ width: t.length * 72 }),
+  } as unknown as CanvasRenderingContext2D;
+
+  for (const fmt of ['1:1', '4:5', '9:16', '16:9', '21:9'] as const) {
+    const scene = prepareExportScene({
+      ctx: mockCtx,
+      letters: state.letters,
+      stampedFlowers: stamped,
+      sourceWidth: 1440,
+      sourceHeight: 900,
+      formatId: fmt,
+      fontId: 'cormorant',
+      italic: false,
+      settings: DEFAULT_GARDEN_SETTINGS,
+      now: 5000,
+    });
+    assert.ok(scene.fontSize >= 22);
+    assert.equal(scene.stampedFlowers.length, 1);
+    const bounds = computeVisualBounds(scene.letters, scene.fontSize, DEFAULT_GARDEN_SETTINGS, 5000);
+    assert.ok(bounds.minX >= -24, `${fmt} visual minX should fit inside frame (${bounds.minX})`);
+    assert.ok(bounds.maxX <= scene.width + 24, `${fmt} visual maxX should fit inside frame (${bounds.maxX} vs ${scene.width})`);
+    assert.ok(bounds.minY >= -24, `${fmt} visual minY should fit inside frame (${bounds.minY})`);
+    assert.ok(bounds.maxY <= scene.height + 24, `${fmt} visual maxY should fit inside frame (${bounds.maxY} vs ${scene.height})`);
+  }
+
+  // Original live letters must remain untouched
+  state.letters.forEach((l, i) => {
+    assert.equal(l.x, snapshotBefore[i].x);
+    assert.equal(l.y, snapshotBefore[i].y);
+  });
+
+  // Upgraded SVG output uses true cubic Bezier C curves and supports glow/emboss/aspectRatio
+  const scene11 = prepareExportScene({
+    ctx: mockCtx,
+    letters: state.letters,
+    stampedFlowers: stamped,
+    sourceWidth: 1440,
+    sourceHeight: 900,
+    formatId: '1:1',
+    fontId: 'cormorant',
+    italic: false,
+    settings: { ...DEFAULT_GARDEN_SETTINGS, textStyle: 'glow' },
+    now: 5000,
+  });
+  const svg = buildGardenSVG(
+    scene11.width,
+    scene11.height,
+    scene11.fontSize,
+    scene11.letters,
+    PALETTES[0],
+    { ...DEFAULT_GARDEN_SETTINGS, textStyle: 'glow' },
+    5000,
+    scene11.stampedFlowers
+  );
+  assert.ok(svg.includes('preserveAspectRatio="xMidYMid meet"'));
+  assert.ok(/M-?\d+\.\d+,-?\d+\.\d+ C-?\d+/.test(svg), 'SVG stems should serialize true cubic Bezier C paths');
+  assert.ok(svg.includes('id="tgTextGlow"'));
+
+  // Upgraded standalone HTML supports aspect framing, line boil, and multi-line layout
+  const html = buildStandaloneHtml({
+    text: 'garden bloom',
+    paletteIndex: 2,
+    formatId: '9:16',
+    boil: true,
+    boilStrength: 0.4,
+  });
+  assert.ok(html.includes('data-format="9:16"'));
+  assert.ok(html.includes('aspect-ratio: 9 / 16'));
+  assert.ok(html.includes('boilOff'));
+  assert.ok(html.includes('spawnStamp'));
+});
+
+test('watering growth steers branches and new sprouts away from readable letter interiors', () => {
+  let state = createInitialGardenState();
+  for (const ch of 'bloom') {
+    state = addLetterToGarden(
+      state,
+      ch,
+      fallbackAnchorsForChar(ch),
+      1000,
+      DEFAULT_GARDEN_SETTINGS
+    ).state;
+  }
+  const fontSize = 150;
+  state.letters.forEach((l, i) => {
+    l.x = 220 + i * 110;
+    l.y = 440;
+    l.targetX = l.x;
+    l.targetY = l.y;
+    l.width = 96;
+  });
+
+  // Water right across the middle body of letter 'o' multiple times
+  const targetL = state.letters[2];
+  const centerX = targetL.x + targetL.width * 0.5;
+  const centerY = targetL.y - fontSize * 0.36;
+  let nowT = 2200;
+  for (let step = 0; step < 8; step++) {
+    applyWaterAtPoint(
+      state,
+      fontSize,
+      centerX,
+      centerY,
+      nowT,
+      DEFAULT_GARDEN_SETTINGS,
+      fallbackAnchorsForChar
+    );
+    nowT += 500;
+  }
+
+  // Newly sprouted watered root stems tuck cleanly behind ink ('back') and watered branches keep readable cores clear
+  const wateredRoots = targetL.stems.filter((s) => s.growDelay > 500 && s.parentStemId == null);
+  assert.ok(
+    wateredRoots.every((s) => s.layer === 'back'),
+    'new watered root sprouts near letters must tuck behind letter ink'
+  );
+  const branches = targetL.stems.filter((s) => s.parentStemId != null);
+  for (const br of branches) {
+    const pts = getStemWorldCurvePoints(targetL, br, fontSize, true);
+    for (const sampleT of [0.42, 1.0]) {
+      const sample = evalCubicBezier(pts.p0, pts.p1, pts.p2, pts.p3, sampleT);
+      const insideCenterCore =
+        sample.x > targetL.x + targetL.width * 0.25 &&
+        sample.x < targetL.x + targetL.width * 0.75 &&
+        sample.y > targetL.y - fontSize * 0.62 &&
+        sample.y < targetL.y - fontSize * 0.10;
+      assert.equal(
+        insideCenterCore,
+        false,
+        `watered continuation branch sample (t=${sampleT}) should steer clear of letter core`
+      );
+    }
+  }
+
+  // Empty flowerless stems in a normal word should always carry veined leaves for rich botanical detail
+  const emptyLeafy = state.letters.flatMap((l) => l.stems).filter((s) => !s.hasFlower);
+  assert.ok(emptyLeafy.length >= 1, 'word should feature at least one delicate flowerless veined shoot');
+  assert.ok(
+    emptyLeafy.every((s) => s.leaves.length >= 2),
+    'every flowerless veined shoot should carry at least 2 alternating leaves'
+  );
+});
+
+test('zero-allocation Bezier evaluators and reusable watering buffers match allocating outputs identically', () => {
+  const p0 = { x: 12, y: 34 };
+  const p1 = { x: 48, y: -20 };
+  const p2 = { x: 110, y: 8 };
+  const p3 = { x: 164, y: -92 };
+  const outPt = { x: 0, y: 0 };
+  const outTan = { x: 0, y: 0 };
+
+  for (const t of [0, 0.25, 0.54, 0.78, 1]) {
+    const pt = evalCubicBezier(p0, p1, p2, p3, t);
+    const tan = evalCubicBezierTangent(p0, p1, p2, p3, t);
+    assert.deepEqual(evalCubicBezierTo(p0, p1, p2, p3, t, outPt), pt);
+    assert.deepEqual(evalCubicBezierTangentTo(p0, p1, p2, p3, t, outTan), tan);
+  }
+
+  const freshHoles = getWateringCanRoseHoles(420, 280, -0.58, 1.18);
+  const pooledHoles: RoseHole[] = [];
+  assert.deepEqual(getWateringCanRoseHoles(420, 280, -0.58, 1.18, pooledHoles), freshHoles);
+  // Second reuse with different coordinates mutates the existing array in place with zero stale data
+  const freshHoles2 = getWateringCanRoseHoles(510, 340, -0.12, 1.22);
+  const reusedRef = getWateringCanRoseHoles(510, 340, -0.12, 1.22, pooledHoles);
+  assert.equal(reusedRef, pooledHoles);
+  assert.deepEqual(reusedRef, freshHoles2);
+
+  const freshDrops = emitWaterStreamFromHoles(freshHoles2, 5, 77);
+  const targetDrops: WaterDrop[] = [];
+  const returnedDrops = emitWaterStreamFromHoles(freshHoles2, 5, 77, targetDrops);
+  assert.equal(returnedDrops, targetDrops);
+  assert.deepEqual(targetDrops, freshDrops);
+});
+

@@ -5,14 +5,22 @@ import {
   type GardenSettings,
   type PerchPoint,
   type PollenMote,
+  type RoseHole,
   type ShearSpark,
   type StampedFlower,
   type StemNode,
   type Vec2,
+  type WaterDrop,
+  type WaterSplash,
+  type WateringToolState,
   type WitherAshParticle,
   CLEAR_DURATION_MS,
+  ROSE_HOLE_OFFSETS,
+  WATER_GRAVITY,
+  WATER_JET_SPEED,
   WITHER_DURATION_MS,
   clamp,
+  computeWaterVineStretch,
   createRng,
   easeInOutCubic,
   easeInOutSine,
@@ -21,6 +29,10 @@ import {
   easeOutQuart,
   evalCubicBezier,
   evalCubicBezierTangent,
+  evalCubicBezierTangentTo,
+  evalCubicBezierTo,
+  getWateringCanPose,
+  getWateringCanRoseHoles,
 } from './gardenLogic';
 import {
   type GardenPalette,
@@ -48,6 +60,9 @@ export interface RenderFrameOptions {
   butterflies: Butterfly[];
   stampedFlowers?: StampedFlower[];
   witherAsh?: WitherAshParticle[];
+  waterDrops?: WaterDrop[];
+  waterSplashes?: WaterSplash[];
+  wateringTool?: WateringToolState | null;
   celebrateAt?: number;
   posterMotion?: {
     preset: MotionPresetId;
@@ -87,6 +102,16 @@ function easeFluidBloom(t: number): number {
   const quint = 1 - Math.pow(1 - c, 4.2);
   const flare = Math.sin(c * Math.PI * 1.08) * 0.085 * Math.pow(1 - c, 0.85);
   return Math.max(0, quint + flare);
+}
+
+/** Organic climbing vine easing: gentle living launch out of the anchor tapering into a velvety reach */
+function easeBotanicalGrow(t: number): number {
+  const c = clamp(t, 0, 1);
+  if (c <= 0) return 0;
+  if (c >= 1) return 1;
+  const sCurve = c * c * (3 - 2 * c);
+  const outQuint = 1 - Math.pow(1 - c, 3.6);
+  return sCurve * 0.24 + outQuint * 0.76;
 }
 
 interface PaletteMixCache {
@@ -141,6 +166,18 @@ interface PaletteMixCache {
   poppyBlotch: string;
   poppyPod: string;
   butterflyAntennaDark: string;
+  butterflyHindWash: string;
+  butterflyInkLine: string;
+  butterflyAccentDot: string;
+  stemInkColor: string;
+  waterDropCore: string;
+  waterRingCol: string;
+  waterCanBodyBase: string;
+  waterCanBodyLight: string;
+  waterCanBodyDark: string;
+  waterCanBodyDeep: string;
+  waterCanBrass: string;
+  waterCanOutline: string;
 }
 
 const paletteMixCache = new WeakMap<GardenPalette, PaletteMixCache>();
@@ -157,6 +194,11 @@ function getPaletteMix(palette: GardenPalette): PaletteMixCache {
   const sakuraSilkDark = mixHex(palette.flower, '#FFF5F8', 0.40);
   const sakuraSilkLight = mixHex(palette.flower, '#FFF5F8', 0.24);
   const poppySilkRim = mixHex(palette.flower, '#FFFFFF', 0.38);
+  const waterDropCore = isLightBg ? '#0EA5E9' : '#7DD3FC';
+  const waterCanBodyBase = isLightBg
+    ? mixHex('#3D7A6E', palette.stem, 0.34)
+    : mixHex('#58A699', palette.stem, 0.28);
+  const waterCanBodyDark = mixHex(waterCanBodyBase, '#0D1B1E', 0.46);
 
   cached = {
     isLightBg,
@@ -210,22 +252,64 @@ function getPaletteMix(palette: GardenPalette): PaletteMixCache {
     poppyBlotch: mixHex(palette.flowerDeep, '#140C10', 0.52),
     poppyPod: mixHex(palette.stem, '#1B2E22', 0.26),
     butterflyAntennaDark: mixHex(palette.text, '#FFFFFF', 0.45),
+    butterflyHindWash: mixHex(palette.flower, palette.line, 0.32),
+    butterflyInkLine: isLightBg ? '#14141C' : palette.line,
+    butterflyAccentDot: isLightBg ? palette.flowerDeep : '#FFFFFF',
+    stemInkColor: relativeLuminance(palette.stem) > 0.22 ? '#0B0B10' : palette.vein,
+    waterDropCore,
+    waterRingCol: mixHex(waterDropCore, palette.line, 0.22),
+    waterCanBodyBase,
+    waterCanBodyLight: mixHex(waterCanBodyBase, '#FFFFFF', 0.42),
+    waterCanBodyDark,
+    waterCanBodyDeep: mixHex(waterCanBodyDark, '#000000', 0.25),
+    waterCanBrass: isLightBg ? '#C28B38' : '#E7BC6B',
+    waterCanOutline: isLightBg ? rgba('#0F172A', 0.62) : rgba('#FFFFFF', 0.36),
   };
   paletteMixCache.set(palette, cached);
   return cached;
 }
 
 const ZERO_VEC: Vec2 = { x: 0, y: 0 };
+const BOIL_J1: Vec2 = { x: 0, y: 0 };
+const BOIL_J2: Vec2 = { x: 0, y: 0 };
+const BOIL_FL: Vec2 = { x: 0, y: 0 };
+const BOIL_SF: Vec2 = { x: 0, y: 0 };
+const BOIL_LF: Vec2 = { x: 0, y: 0 };
+const SCRATCH_PARENT_PT: Vec2 = { x: 0, y: 0 };
+const SCRATCH_BZ_PT: Vec2 = { x: 0, y: 0 };
+const SCRATCH_BZ_TAN: Vec2 = { x: 0, y: 0 };
+const REUSABLE_ROSE_HOLES: RoseHole[] = [];
 
-function boilJitter(boilEnabled: boolean, seed: number, now: number, amp: number): Vec2 {
-  if (!boilEnabled) return ZERO_VEC;
-  const tick = Math.floor(now / 92);
+function boilJitter(
+  boilEnabled: boolean,
+  seed: number,
+  now: number,
+  amp: number,
+  strength = 1,
+  out?: Vec2
+): Vec2 {
+  if (!boilEnabled || strength <= 0.01) {
+    if (out) {
+      out.x = 0;
+      out.y = 0;
+      return out;
+    }
+    return ZERO_VEC;
+  }
+  const s = clamp(strength, 0, 2.5);
+  const frameMs = Math.max(46, 96 / (0.82 + s * 0.22));
+  const tick = Math.floor(now / frameMs);
   const h1 = Math.sin(seed * 12.9898 + tick * 78.233) * 43758.5453;
   const h2 = Math.sin(seed * 39.346 + tick * 19.191) * 28461.1234;
-  return {
-    x: ((h1 - Math.floor(h1)) - 0.5) * 2 * amp,
-    y: ((h2 - Math.floor(h2)) - 0.5) * 2 * amp,
-  };
+  const effAmp = amp * s;
+  const x = ((h1 - Math.floor(h1)) - 0.5) * 2 * effAmp;
+  const y = ((h2 - Math.floor(h2)) - 0.5) * 2 * effAmp;
+  if (out) {
+    out.x = x;
+    out.y = y;
+    return out;
+  }
+  return { x, y };
 }
 
 export function computeStemGeometry(
@@ -235,15 +319,46 @@ export function computeStemGeometry(
   now: number,
   settings: GardenSettings,
   pointer: { x: number; y: number } | null,
-  posterMotion?: RenderFrameOptions['posterMotion']
+  posterMotion?: RenderFrameOptions['posterMotion'],
+  parentGeomMap?: Map<number, ComputedStemGeometry>,
+  depth = 0
 ): ComputedStemGeometry {
-  const baseX = letter.x + letter.recoilX + stem.anchor.u * letter.width;
-  const baseY = letter.y + letter.recoilY + stem.anchor.v * fontSize;
+  let baseX = letter.x + letter.recoilX + stem.anchor.u * letter.width;
+  let baseY = letter.y + letter.recoilY + stem.anchor.v * fontSize;
+  let parentGeom: ComputedStemGeometry | undefined;
+  let parentAttachT = 0.82;
+
+  if (stem.parentStemId != null && depth < 16) {
+    parentGeom = parentGeomMap?.get(stem.parentStemId);
+    if (!parentGeom) {
+      const parentStem = letter.stems.find((s) => s.id === stem.parentStemId);
+      if (parentStem) {
+        parentGeom = computeStemGeometry(
+          letter,
+          parentStem,
+          fontSize,
+          now,
+          settings,
+          pointer,
+          posterMotion,
+          parentGeomMap,
+          depth + 1
+        );
+      }
+    }
+    if (parentGeom) {
+      parentAttachT = clamp(stem.parentAttachT ?? 0.82, 0.25, 0.98);
+      const evalT = clamp(Math.min(parentAttachT, parentGeom.growth), 0, 1);
+      evalCubicBezierTo(parentGeom.p0, parentGeom.p1, parentGeom.p2, parentGeom.p3, evalT, SCRATCH_PARENT_PT);
+      baseX = SCRATCH_PARENT_PT.x;
+      baseY = SCRATCH_PARENT_PT.y;
+    }
+  }
 
   let growth = 1;
   let witherProgress = 0;
   let alpha = 1;
-  let cutFloatOffset: Vec2 = { x: 0, y: 0 };
+  let cutFloatOffset: Vec2 = ZERO_VEC;
   let startT = 0;
   let liveRawBloom = 1;
 
@@ -293,10 +408,12 @@ export function computeStemGeometry(
   } else {
     // Choreographed 3-stage bloom: sinuous vine extends first, leaves pop mid-climb, petals unfurl in a lush flare
     const elapsed = now - letter.createdAt - stem.growDelay;
-    const vineDur = Math.max(290, stem.growDuration * 0.86);
-    growth = easeOutQuart(clamp(elapsed / vineDur, 0, 1));
-    const bloomStart = vineDur * 0.74;
-    liveRawBloom = clamp((elapsed - bloomStart) / 440, 0, 1);
+    const vineDur = Math.max(300, stem.growDuration * 0.88);
+    growth = easeBotanicalGrow(clamp(elapsed / vineDur, 0, 1));
+    const bloomStart = vineDur * 0.72;
+    liveRawBloom = stem.bloomUnlockedAt
+      ? clamp((now - stem.bloomUnlockedAt) / 500, 0, 1)
+      : clamp((elapsed - bloomStart) / 440, 0, 1);
 
     if (letter.status === 'withering') {
       witherProgress = clamp((now - letter.witherAt) / WITHER_DURATION_MS, 0, 1);
@@ -321,6 +438,15 @@ export function computeStemGeometry(
         y: -fontSize * 0.028 * easeCut + Math.cos(now * 0.0012 + stem.swayPhase) * fontSize * 0.009 * easeCut,
       };
     }
+  }
+
+  // Keep continuation branches smoothly synchronized with their parent stem's growth & wither state
+  if (parentGeom) {
+    if (parentGeom.growth < parentAttachT * 0.85) {
+      growth = 0;
+    }
+    alpha = Math.min(alpha, parentGeom.alpha);
+    witherProgress = Math.max(witherProgress, parentGeom.witherProgress);
   }
 
   // Fluid multi-harmonic breeze traveling spatially across the garden
@@ -390,11 +516,14 @@ export function computeStemGeometry(
   const droopX = droopCurve * curlSide * fontSize * 0.09;
   const inwardCoil = Math.sin(witherProgress * Math.PI) * fontSize * 0.055 * -curlSide;
 
-  const j1 = boilJitter(settings.boil, stem.boilSeed + 1, now, fontSize * 0.0045);
-  const j2 = boilJitter(settings.boil, stem.boilSeed + 7, now, fontSize * 0.0065);
+  const boilStr = settings.boilStrength ?? 1;
+  const j1 = boilJitter(settings.boil, stem.boilSeed + 1, now, fontSize * 0.0052, boilStr, BOIL_J1);
+  const j2 = boilJitter(settings.boil, stem.boilSeed + 7, now, fontSize * 0.0076, boilStr, BOIL_J2);
 
-  // Curated natural vine scale (1–2 long sweeping vines per word are encoded directly in stem geometry)
-  const vineScale = settings.vinesEnabled ? 1.0 : 0.84;
+  // Curated natural vine scale + continuous organic watering hydration elongation (no hard cap)
+  const waterLevel = stem.waterLevel ?? 0;
+  const waterStretch = computeWaterVineStretch(waterLevel);
+  const vineScale = (settings.vinesEnabled ? 1.0 : 0.84) * (1 + waterStretch);
   const c1x = stem.ctrl1X * fontSize * vineScale;
   const c1y = stem.ctrl1Y * fontSize * vineScale;
   const c2x = stem.ctrl2X * fontSize * vineScale;
@@ -419,10 +548,11 @@ export function computeStemGeometry(
   const rawBloom = witherProgress > 0
     ? Math.min(liveRawBloom, clamp(growth * 1.35, 0, 1))
     : liveRawBloom;
-  // Smooth continuous petal closing as bloom wilts
+  // Smooth continuous petal closing as bloom wilts, or lush bounded hydration swell when watered
+  const waterBloomBoost = 1 + Math.min(0.38, waterStretch * 0.42);
   const bloomScale = witherProgress > 0
-    ? Math.max(0, rawBloom * (1 - easeInOutCubic(clamp((witherProgress - 0.08) / 0.92, 0, 1)) * 0.84))
-    : easeFluidBloom(rawBloom);
+    ? Math.max(0, rawBloom * waterBloomBoost * (1 - easeInOutCubic(clamp((witherProgress - 0.08) / 0.92, 0, 1)) * 0.84))
+    : easeFluidBloom(rawBloom) * waterBloomBoost;
 
   return {
     p0,
@@ -439,8 +569,14 @@ export function computeStemGeometry(
   };
 }
 
-const RENDER_CACHE_VERSION = 'v3';
+const RENDER_CACHE_VERSION = 'v7';
 const glowSpriteCache = new Map<string, HTMLCanvasElement>();
+
+function releaseCanvas(cv: HTMLCanvasElement | undefined | null): void {
+  if (!cv) return;
+  cv.width = 0;
+  cv.height = 0;
+}
 
 function getGlowSprite(hexColor: string): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
@@ -470,9 +606,12 @@ function getGlowSprite(hexColor: string): HTMLCanvasElement | null {
 
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  if (glowSpriteCache.size >= 96) {
+  if (glowSpriteCache.size >= 64) {
     const oldest = glowSpriteCache.keys().next().value;
-    if (oldest !== undefined) glowSpriteCache.delete(oldest);
+    if (oldest !== undefined) {
+      releaseCanvas(glowSpriteCache.get(oldest));
+      glowSpriteCache.delete(oldest);
+    }
   }
   glowSpriteCache.set(key, cv);
   return cv;
@@ -518,11 +657,11 @@ function drawTaperedStemSegment(
   compact = false,
   variant: StemNode['flowerVariant'] = 'rose',
   hasFlower = true
-): Vec2 | null {
-  if (tEnd <= tStart + 0.012) return null;
+): number {
+  if (tEnd <= tStart + 0.012) return -1;
   const rawSteps = compact
-    ? Math.max(10, Math.round(16 * (tEnd - tStart)))
-    : Math.max(14, Math.round(24 * (tEnd - tStart)));
+    ? Math.max(12, Math.round(18 * (tEnd - tStart)))
+    : Math.max(16, Math.round(28 * (tEnd - tStart)));
   const steps = Math.min(MAX_STEM_SAMPLES, rawSteps);
   thornScratch.length = 0;
 
@@ -655,13 +794,14 @@ function drawTaperedStemSegment(
     ctx.beginPath();
     ctx.moveTo(stemCenterX[0], stemCenterY[0]);
     for (let i = 1; i <= steps; i++) ctx.lineTo(stemCenterX[i], stemCenterY[i]);
-    ctx.strokeStyle = rgba(palette.line, 0.34 * (1 - witherProgress * 0.72));
-    ctx.lineWidth = Math.max(0.7, baseWidth * 0.17);
+    const veinAlpha = !hasFlower ? 0.46 : 0.34;
+    ctx.strokeStyle = rgba(palette.line, veinAlpha * (1 - witherProgress * 0.72));
+    ctx.lineWidth = Math.max(0.75, baseWidth * (!hasFlower ? 0.21 : 0.17));
     ctx.lineCap = 'round';
     ctx.stroke();
   }
 
-  return { x: stemCenterX[steps], y: stemCenterY[steps] };
+  return steps;
 }
 
 function drawTaperedStem(
@@ -685,7 +825,7 @@ function drawTaperedStem(
   if (tEnd <= tStart + 0.012) return;
   void hasArtBreak;
   // Always draw continuous, unbroken, smoothly tapered botanical veins
-  const tip = drawTaperedStemSegment(
+  const tipStep = drawTaperedStemSegment(
     ctx,
     p0,
     p1,
@@ -703,9 +843,9 @@ function drawTaperedStem(
   );
 
   // Luminous sap-flow pulse + tiny growing meristem bud bead traveling up actively extending stems
-  if (tip && tEnd < 0.96 && tEnd > 0.08 && witherProgress < 0.1) {
+  if (tipStep >= 0 && tEnd < 0.96 && tEnd > 0.08 && witherProgress < 0.1) {
     ctx.save();
-    ctx.translate(tip.x, tip.y);
+    ctx.translate(stemCenterX[tipStep], stemCenterY[tipStep]);
     if (glowAmount > 0.05 && !compact) {
       drawSoftGlow(ctx, baseWidth * 4.8, palette.line, 0.52 * glowAmount);
     }
@@ -915,6 +1055,20 @@ function drawLeaf(
         ctx.strokeStyle = veinStroke;
         ctx.lineWidth = Math.max(0.65, length * 0.034);
         ctx.stroke();
+        if (l >= 11) {
+          ctx.lineWidth = Math.max(0.5, length * 0.022);
+          ctx.strokeStyle = rgba(palette.vein, 0.50);
+          ctx.beginPath();
+          for (const vt of [0.34, 0.58]) {
+            const vx = l * vt;
+            const vw = w * (vt < 0.45 ? 0.58 : 0.46);
+            ctx.moveTo(vx, 0);
+            ctx.lineTo(vx + vw * 0.8, -vw * 0.72);
+            ctx.moveTo(vx, 0);
+            ctx.lineTo(vx + vw * 0.8, vw * 0.72);
+          }
+          ctx.stroke();
+        }
       }
       ctx.restore();
     };
@@ -945,7 +1099,7 @@ function drawLeaf(
     ctx.fill();
 
     // Bold, clean dark ink central midrib stroke (just like the reference cobalt-blue vine leaf!)
-    const inkColor = relativeLuminance(palette.stem) > 0.22 ? '#0B0B10' : palette.vein;
+    const inkColor = getPaletteMix(palette).stemInkColor;
     ctx.beginPath();
     ctx.moveTo(length * 0.14, bendY * 0.08);
     ctx.quadraticCurveTo(length * 0.52, bendY * 0.54, length * 0.86, bendY * 0.70);
@@ -954,14 +1108,19 @@ function drawLeaf(
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    if (isDaisy && showVeins && length > 10) {
-      // Cute sketch rib ticks for doodle-daisy
-      ctx.lineWidth = Math.max(0.8, length * 0.04);
+    if (showVeins && length > 10) {
+      // Crisp sketch lateral rib veins for both doodle & doodle-daisy leaves
+      ctx.lineWidth = Math.max(0.78, length * 0.038);
+      ctx.strokeStyle = rgba(inkColor, 0.72 * (1 - witherFold * 0.4));
       ctx.beginPath();
-      ctx.moveTo(length * 0.42, bendY * 0.35);
-      ctx.lineTo(length * 0.58, bendY * 0.42 - width * 0.38);
-      ctx.moveTo(length * 0.46, bendY * 0.38);
-      ctx.lineTo(length * 0.62, bendY * 0.46 + width * 0.38);
+      ctx.moveTo(length * 0.36, bendY * 0.28);
+      ctx.lineTo(length * 0.54, bendY * 0.36 - width * 0.42);
+      ctx.moveTo(length * 0.44, bendY * 0.36);
+      ctx.lineTo(length * 0.62, bendY * 0.46 + width * 0.40);
+      if (length > 14) {
+        ctx.moveTo(length * 0.60, bendY * 0.50);
+        ctx.lineTo(length * 0.75, bendY * 0.58 - width * 0.30);
+      }
       ctx.stroke();
     }
     ctx.restore();
@@ -1065,20 +1224,22 @@ function drawLeaf(
     ctx.lineWidth = Math.max(0.5, length * 0.02);
     ctx.stroke();
 
-    // Branching lateral leaf veins
-    ctx.lineWidth = Math.max(0.55, length * 0.026);
-    ctx.strokeStyle = rgba(palette.vein, 0.52);
-    const veinPairs = variant === 'dahlia' ? 4 : 3;
-    for (let i = 1; i <= veinPairs; i++) {
-      const t = i * (0.72 / (veinPairs + 0.4));
-      const vx = length * t;
-      const vy = bendY * (t * 0.78);
-      const vLen = width * (0.62 - i * 0.09);
+    // Branching lateral leaf veins (skip tiny sub-9px leaves to keep mobile crisp & fast)
+    if (length >= 8.5) {
+      ctx.lineWidth = Math.max(0.55, length * 0.026);
+      ctx.strokeStyle = rgba(palette.vein, 0.54);
+      const veinPairs = variant === 'dahlia' ? 4 : 3;
       ctx.beginPath();
-      ctx.moveTo(vx, vy);
-      ctx.quadraticCurveTo(vx + vLen * 0.48, vy - vLen * 0.32, vx + vLen * 0.86, vy - vLen * 0.72);
-      ctx.moveTo(vx, vy);
-      ctx.quadraticCurveTo(vx + vLen * 0.48, vy + vLen * 0.32, vx + vLen * 0.86, vy + vLen * 0.72);
+      for (let i = 1; i <= veinPairs; i++) {
+        const t = i * (0.72 / (veinPairs + 0.4));
+        const vx = length * t;
+        const vy = bendY * (t * 0.78);
+        const vLen = width * (0.62 - i * 0.09);
+        ctx.moveTo(vx, vy);
+        ctx.quadraticCurveTo(vx + vLen * 0.48, vy - vLen * 0.32, vx + vLen * 0.86, vy - vLen * 0.72);
+        ctx.moveTo(vx, vy);
+        ctx.quadraticCurveTo(vx + vLen * 0.48, vy + vLen * 0.32, vx + vLen * 0.86, vy + vLen * 0.72);
+      }
       ctx.stroke();
     }
   }
@@ -1118,9 +1279,9 @@ function drawTerminalLeafCluster(
   seed: number
 ): void {
   if (scale <= 0.05) return;
-  const baseLen = fontSize * (0.145 + (seed % 5) * 0.011) * scale;
-  const spread = 0.48 * (1 - witherProgress * 0.42);
-  // Forked twin leaf pair (iconic V-spray with crisp midribs)
+  const baseLen = fontSize * (0.162 + (seed % 5) * 0.012) * scale;
+  const spread = 0.50 * (1 - witherProgress * 0.42);
+  // Forked twin leaf pair (iconic V-spray with crisp midrib & lateral veins)
   drawLeaf(
     ctx,
     tip,
@@ -2553,18 +2714,24 @@ function drawSilkPoppyFlower(
  * expressive double-stroke sketch outlines, playful inner doodle swirls & polka dots,
  * cute striped doodle capsule body, and bouncy curly spiral-tipped antennae.
  */
-function drawButterfly(ctx: CanvasRenderingContext2D, b: Butterfly, palette: GardenPalette): void {
+function drawButterfly(
+  ctx: CanvasRenderingContext2D,
+  b: Butterfly,
+  palette: GardenPalette,
+  pMix?: PaletteMixCache
+): void {
   const flapFore = Math.cos(b.flapPhase);
   const flapHind = Math.cos(b.flapPhase - 0.34);
   const foreScale = 0.24 + Math.abs(flapFore) * 0.76;
   const hindScale = 0.28 + Math.abs(flapHind) * 0.72;
   const s = b.size * 1.24;
 
-  const isLightBg = relativeLuminance(palette.bg) > 0.36;
+  const mix = pMix ?? getPaletteMix(palette);
+  const isLightBg = mix.isLightBg;
   const wingWash = mixHex(b.hueTint, palette.flower, 0.34);
-  const hindWash = mixHex(palette.flower, palette.line, 0.32);
-  const inkLine = isLightBg ? '#14141C' : palette.line;
-  const accentDot = isLightBg ? palette.flowerDeep : '#FFFFFF';
+  const hindWash = mix.butterflyHindWash;
+  const inkLine = mix.butterflyInkLine;
+  const accentDot = mix.butterflyAccentDot;
   const strokeW = Math.max(1.25, s * 0.068);
 
   ctx.save();
@@ -2945,9 +3112,12 @@ function getBackdropCanvas(
     g.fillRect(0, 0, width, height);
   }
 
-  if (backdropCache.size >= 4) {
+  if (backdropCache.size >= 3) {
     const firstKey = backdropCache.keys().next().value;
-    if (firstKey !== undefined) backdropCache.delete(firstKey);
+    if (firstKey !== undefined) {
+      releaseCanvas(backdropCache.get(firstKey));
+      backdropCache.delete(firstKey);
+    }
   }
   backdropCache.set(key, cv);
   return cv;
@@ -3091,13 +3261,27 @@ function getFlowerHeadSprite(
   g.setTransform(ss, 0, 0, ss, half * ss, half * ss);
   drawFlowerBody(g, variant, baseR, petalSeed, palette, isLightBg, 0);
 
-  if (flowerSpriteCache.size >= 180) {
+  const maxSprites = compact ? 84 : 150;
+  if (flowerSpriteCache.size >= maxSprites) {
     const oldest = flowerSpriteCache.keys().next().value;
-    if (oldest !== undefined) flowerSpriteCache.delete(oldest);
+    if (oldest !== undefined) {
+      releaseCanvas(flowerSpriteCache.get(oldest)?.canvas);
+      flowerSpriteCache.delete(oldest);
+    }
   }
   const entry: FlowerHeadSprite = { canvas: cv, half, baseR };
   flowerSpriteCache.set(key, entry);
   return entry;
+}
+
+/** Explicitly release offscreen GPU canvas caches (useful on memory pressure or unmount) */
+export function clearRenderCaches(): void {
+  for (const cv of glowSpriteCache.values()) releaseCanvas(cv);
+  glowSpriteCache.clear();
+  for (const cv of backdropCache.values()) releaseCanvas(cv);
+  backdropCache.clear();
+  for (const sp of flowerSpriteCache.values()) releaseCanvas(sp.canvas);
+  flowerSpriteCache.clear();
 }
 
 type QueuedStem = {
@@ -3117,12 +3301,410 @@ type QueuedFlower = {
   alpha: number;
   witherProgress: number;
   bloomProgress: number;
+  waterLevel?: number;
+  lastWateredAt?: number;
 };
+
+/**
+ * Render unified world-space parabolic liquid jets pouring from the 5 exact brass sprinkler rose holes,
+ * shimmering water droplets with clamped liquid trails, and elliptical impact ripples.
+ */
+function drawWaterEffects(
+  ctx: CanvasRenderingContext2D,
+  waterDrops: WaterDrop[] | undefined,
+  waterSplashes: WaterSplash[] | undefined,
+  wateringTool: WateringToolState | null | undefined,
+  palette: GardenPalette,
+  pMix: PaletteMixCache,
+  now: number
+): void {
+  const isLightBg = pMix.isLightBg;
+  const dropCore = pMix.waterDropCore;
+  const ringCol = pMix.waterRingCol;
+
+  // 1. Coherent near-nozzle parabolic liquid jets computed in world space using exact droplet gravity
+  if (wateringTool && wateringTool.visible) {
+    const pose = getWateringCanPose(wateringTool, now);
+    if (pose.pourBlend > 0.03) {
+      const holes = getWateringCanRoseHoles(pose.x, pose.y, pose.tilt, pose.scale, REUSABLE_ROSE_HOLES);
+      const center = holes[2];
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Soft translucent mist shimmer right outside the perforated brass face
+      ctx.save();
+      ctx.translate(center.x + center.dirX * 11 * pose.scale, center.y + center.dirY * 11 * pose.scale);
+      drawSoftGlow(ctx, 16 * pose.pourBlend, dropCore, (isLightBg ? 0.14 : 0.24) * pose.pourBlend);
+      ctx.restore();
+
+      const steps = 6;
+      const bodyStrokeBase = rgba(dropCore, (isLightBg ? 0.56 : 0.68) * pose.pourBlend);
+      const tailStrokeBase = rgba(dropCore, (isLightBg ? 0.22 : 0.28) * pose.pourBlend);
+      const hiStroke = rgba('#FFFFFF', 0.48 * pose.pourBlend);
+      for (let hi = 0; hi < holes.length; hi++) {
+        const h = holes[hi];
+        const vx = h.dirX * WATER_JET_SPEED;
+        const vy = h.dirY * WATER_JET_SPEED;
+        const perpX = -h.dirY;
+        const perpY = h.dirX;
+        const maxT = (0.118 + (hi % 2) * 0.022) * pose.pourBlend;
+        const midIdx = 4;
+        const baseLW = (1.75 - Math.abs(h.slot) * 0.25) * pose.scale;
+
+        // Upper coherent aqua stream (steps 0..4) — zero per-frame gradient allocations
+        ctx.beginPath();
+        ctx.moveTo(h.x, h.y);
+        let splitX = h.x;
+        let splitY = h.y;
+        for (let s = 1; s <= midIdx; s++) {
+          const frac = s / steps;
+          const t = maxT * frac;
+          const wave = Math.sin(now * 0.024 + hi * 1.55 + frac * 4.4) * 0.72 * frac;
+          const px = h.x + vx * t + perpX * wave;
+          const py = h.y + vy * t + 0.5 * WATER_GRAVITY * t * t + perpY * wave;
+          ctx.lineTo(px, py);
+          if (s === midIdx) {
+            splitX = px;
+            splitY = py;
+          }
+        }
+        ctx.strokeStyle = bodyStrokeBase;
+        ctx.lineWidth = baseLW;
+        ctx.stroke();
+
+        // Feathering lower jet tail (steps 4..6)
+        ctx.beginPath();
+        ctx.moveTo(splitX, splitY);
+        for (let s = midIdx + 1; s <= steps; s++) {
+          const frac = s / steps;
+          const t = maxT * frac;
+          const wave = Math.sin(now * 0.024 + hi * 1.55 + frac * 4.4) * 0.72 * frac;
+          const px = h.x + vx * t + perpX * wave;
+          const py = h.y + vy * t + 0.5 * WATER_GRAVITY * t * t + perpY * wave;
+          ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = tailStrokeBase;
+        ctx.lineWidth = baseLW * 0.76;
+        ctx.stroke();
+
+        // Inner bright specular liquid highlight filament along upper 62%
+        const hiMaxT = maxT * 0.62;
+        ctx.beginPath();
+        ctx.moveTo(h.x, h.y);
+        for (let s = 1; s <= 3; s++) {
+          const frac = s / 3;
+          const t = hiMaxT * frac;
+          const wave = Math.sin(now * 0.024 + hi * 1.55 + frac * 2.9) * 0.42 * frac;
+          const px = h.x + vx * t + perpX * wave;
+          const py = h.y + vy * t + 0.5 * WATER_GRAVITY * t * t + perpY * wave;
+          ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = hiStroke;
+        ctx.lineWidth = 0.7 * pose.scale;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  // 2. Elliptical water impact ripples & bouncing micro-splash beads
+  if (waterSplashes && waterSplashes.length > 0) {
+    ctx.save();
+    for (let i = 0; i < waterSplashes.length; i++) {
+      const sp = waterSplashes[i];
+      const frac = clamp(sp.life / sp.maxLife, 0, 1);
+      const fade = (1 - frac) * (1 - frac);
+      if (fade <= 0.015) continue;
+
+      if (sp.kind === 'ring') {
+        ctx.beginPath();
+        ctx.ellipse(sp.x, sp.y, sp.radius, sp.radius * 0.56, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(ringCol, fade * (isLightBg ? 0.54 : 0.72));
+        ctx.lineWidth = Math.max(0.75, (1 - frac) * 2.15);
+        ctx.stroke();
+
+        if (sp.radius > 7) {
+          ctx.beginPath();
+          ctx.ellipse(sp.x, sp.y, sp.radius * 0.58, sp.radius * 0.32, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = rgba('#FFFFFF', fade * (isLightBg ? 0.32 : 0.48));
+          ctx.lineWidth = Math.max(0.55, (1 - frac) * 1.15);
+          ctx.stroke();
+        }
+      } else {
+        const r = Math.max(0.95, sp.radius * (1 - frac * 0.32));
+        ctx.fillStyle = rgba(dropCore, fade * 0.82);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = rgba('#FFFFFF', fade * 0.88);
+        ctx.beginPath();
+        ctx.arc(sp.x - r * 0.25, sp.y - r * 0.25, r * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 3. Parabolic water droplets breaking smoothly off the coherent streams
+  if (waterDrops && waterDrops.length > 0) {
+    ctx.save();
+    for (let i = 0; i < waterDrops.length; i++) {
+      const d = waterDrops[i];
+      const frac = clamp(d.life / d.maxLife, 0, 1);
+      const fadeIn = clamp(frac * 9, 0, 1);
+      const fadeOut = 1 - Math.pow(frac, 2.0);
+      const alpha = d.alpha * fadeIn * fadeOut;
+      if (alpha <= 0.02) continue;
+
+      const angle = Math.atan2(d.vy, d.vx);
+      const speed = Math.hypot(d.vx, d.vy);
+      const len = d.radius * d.stretch * clamp(speed / 195, 0.92, 2.35);
+      const wid = d.radius * 0.74;
+
+      ctx.save();
+      ctx.translate(d.x, d.y);
+      ctx.rotate(angle);
+
+      // Soft aqua motion tail strictly clamped by droplet age so streaks never project backward behind the rose
+      if (d.life > 0.045 && speed > 175) {
+        const maxTail = (d.life - 0.03) * speed * 0.40;
+        const tailLen = Math.min(len * 0.95, maxTail);
+        if (tailLen > 1.8) {
+          ctx.beginPath();
+          ctx.moveTo(-len * 0.50, 0);
+          ctx.lineTo(-len * 0.50 - tailLen, 0);
+          ctx.strokeStyle = rgba(dropCore, alpha * (isLightBg ? 0.22 : 0.30));
+          ctx.lineWidth = Math.max(0.75, wid * 0.62);
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+      }
+
+      // Glistening teardrop silhouette aligned to parabolic velocity vector
+      ctx.beginPath();
+      ctx.moveTo(len, 0);
+      ctx.quadraticCurveTo(len * 0.16, -wid * 1.15, -len * 0.80, 0);
+      ctx.quadraticCurveTo(len * 0.16, wid * 1.15, len, 0);
+      ctx.closePath();
+      ctx.fillStyle = rgba(dropCore, alpha * (isLightBg ? 0.78 : 0.86));
+      ctx.fill();
+
+      // Bright translucent specular glint inside droplet
+      ctx.fillStyle = rgba('#FFFFFF', alpha * 0.88);
+      ctx.beginPath();
+      ctx.ellipse(len * 0.24, -wid * 0.20, Math.max(0.75, len * 0.32), Math.max(0.5, wid * 0.28), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Artisanal editorial botanical Watering Can model rendered smoothly at pointer/touch coordinates.
+ * Shares exact pose & rose-hole geometry with getWateringCanPose() and getWateringCanRoseHoles().
+ */
+function drawWateringCan(
+  ctx: CanvasRenderingContext2D,
+  tool: WateringToolState,
+  pMix: PaletteMixCache,
+  now: number
+): void {
+  if (!tool.visible) return;
+  const pose = getWateringCanPose(tool, now);
+  const scale = pose.scale;
+  const pourBlend = pose.pourBlend;
+  const effectiveTilt = pose.tilt;
+
+  const isLightBg = pMix.isLightBg;
+  const bodyBase = pMix.waterCanBodyBase;
+  const bodyLight = pMix.waterCanBodyLight;
+  const bodyDark = pMix.waterCanBodyDark;
+  const brass = pMix.waterCanBrass;
+  const brassLight = '#FFF1C9';
+  const brassDark = '#7D541C';
+  const outlineCol = pMix.waterCanOutline;
+
+  ctx.save();
+  ctx.translate(pose.x, pose.y);
+  ctx.scale(scale, scale);
+
+  // Delicate ambient contact shadow only on light paper themes (never a dark floating blotch on dark backdrops)
+  if (isLightBg) {
+    ctx.save();
+    ctx.translate(2, 23 - pose.idleBob * 0.35);
+    ctx.fillStyle = 'rgba(15,23,42,0.08)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 19 - pourBlend * 2, 4.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.rotate(effectiveTilt);
+
+  // 1. Curved top & rear carry/pour handle
+  ctx.save();
+  ctx.strokeStyle = bodyDark;
+  ctx.lineWidth = 4.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-4, -12);
+  ctx.bezierCurveTo(-1, -29, 24, -30, 28, -11);
+  ctx.bezierCurveTo(32, 3, 27, 15, 16, 13);
+  ctx.stroke();
+
+  ctx.strokeStyle = bodyLight;
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(-3, -13);
+  ctx.bezierCurveTo(0, -27.5, 22.5, -28.5, 26.5, -11);
+  ctx.bezierCurveTo(30, 1.5, 26, 12.5, 17, 12);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2. Long tapered pouring spout (connects lower-left vessel belly to rose head at (-34.8, -9.8))
+  const spoutGrad = ctx.createLinearGradient(-10, 12, -36, -12);
+  spoutGrad.addColorStop(0, bodyDark);
+  spoutGrad.addColorStop(0.45, bodyBase);
+  spoutGrad.addColorStop(0.75, bodyLight);
+  spoutGrad.addColorStop(1, bodyBase);
+
+  ctx.beginPath();
+  ctx.moveTo(-10, 12);
+  ctx.lineTo(-34, -7.5);
+  ctx.lineTo(-32.2, -12.2);
+  ctx.lineTo(-8, 1.5);
+  ctx.closePath();
+  ctx.fillStyle = spoutGrad;
+  ctx.fill();
+  ctx.strokeStyle = outlineCol;
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  // Subtle spout cross-brace strut
+  ctx.strokeStyle = brass;
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.moveTo(-19, -2.5);
+  ctx.lineTo(-10, -8.5);
+  ctx.stroke();
+
+  // 3. Flared brass sprinkler rose head matching getWateringCanRoseHoles() exact local coordinates
+  ctx.save();
+  ctx.translate(-34.8, -9.8);
+  ctx.rotate(-0.62);
+  const roseGrad = ctx.createLinearGradient(0, -8, 0, 8);
+  roseGrad.addColorStop(0, brassLight);
+  roseGrad.addColorStop(0.45, brass);
+  roseGrad.addColorStop(1, brassDark);
+
+  ctx.beginPath();
+  ctx.moveTo(2.5, -3.2);
+  ctx.lineTo(-4.8, -8.6);
+  ctx.quadraticCurveTo(-8.2, 0, -4.8, 8.6);
+  ctx.lineTo(2.5, 3.2);
+  ctx.closePath();
+  ctx.fillStyle = roseGrad;
+  ctx.fill();
+  ctx.strokeStyle = outlineCol;
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+
+  // Perforated sprinkler face + 5 shimmering brass nozzle holes aligned with ROSE_HOLE_OFFSETS
+  ctx.fillStyle = brassDark;
+  ctx.beginPath();
+  ctx.ellipse(-5.0, 0, 2.2, 8.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const holeGlow = pourBlend > 0.15 ? '#BAE6FD' : brassLight;
+  ctx.fillStyle = holeGlow;
+  for (let hi = 0; hi < ROSE_HOLE_OFFSETS.length; hi++) {
+    const hy = ROSE_HOLE_OFFSETS[hi];
+    ctx.beginPath();
+    ctx.arc(-5.2, hy, 0.98, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 4. Sculpted cylindrical-tapered watering can vessel body
+  const bodyGrad = ctx.createLinearGradient(-15, -10, 19, 16);
+  bodyGrad.addColorStop(0, bodyLight);
+  bodyGrad.addColorStop(0.32, bodyBase);
+  bodyGrad.addColorStop(0.78, bodyDark);
+  bodyGrad.addColorStop(1, pMix.waterCanBodyDeep);
+
+  ctx.beginPath();
+  ctx.moveTo(-12.5, -11.5);
+  ctx.lineTo(13.5, -11.5);
+  ctx.quadraticCurveTo(17.5, 2, 16.2, 15.5);
+  ctx.quadraticCurveTo(0.5, 20.5, -15.2, 15.5);
+  ctx.quadraticCurveTo(-16.5, 2, -12.5, -11.5);
+  ctx.closePath();
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+  ctx.strokeStyle = outlineCol;
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  // Embossed decorative brass belly band + crisp specular highlight streak
+  ctx.strokeStyle = rgba(brass, 0.72);
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-14.2, 4.2);
+  ctx.quadraticCurveTo(0.5, 7.6, 15.2, 4.2);
+  ctx.stroke();
+
+  ctx.fillStyle = rgba('#FFFFFF', 0.26);
+  ctx.beginPath();
+  ctx.ellipse(-6.5, 2, 2.8, 10.5, -0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 5. Top collar rim + live sloshing water meniscus inside the opening
+  ctx.beginPath();
+  ctx.ellipse(0.5, -11.5, 13.0, 4.1, 0, 0, Math.PI * 2);
+  ctx.fillStyle = bodyDark;
+  ctx.fill();
+  ctx.strokeStyle = brass;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Animated sloshing aqua water meniscus inside can opening
+  const sloshX = clamp(-effectiveTilt * 5.2 + Math.sin(now * 0.012) * (0.8 + pourBlend * 1.1), -4.2, 3.2);
+  ctx.beginPath();
+  ctx.ellipse(-1.0 + sloshX * 0.55, -11.3, 8.6 - pourBlend * 0.9, 2.35, -effectiveTilt * 0.18, 0, Math.PI * 2);
+  ctx.fillStyle = rgba('#7DD3FC', 0.76);
+  ctx.fill();
+  // Specular water shimmer ripple inside opening
+  ctx.strokeStyle = rgba('#FFFFFF', 0.55);
+  ctx.lineWidth = 0.75;
+  ctx.beginPath();
+  ctx.moveTo(-5.2 + sloshX * 0.45, -11.5);
+  ctx.quadraticCurveTo(-1.2 + sloshX * 0.5, -12.3 + Math.sin(now * 0.018) * 0.45, 2.8 + sloshX * 0.45, -11.4);
+  ctx.stroke();
+
+  // Half-hood splash shield on rear side of collar
+  ctx.beginPath();
+  ctx.ellipse(0.5, -11.5, 13.0, 4.1, 0, -Math.PI * 0.48, Math.PI * 0.48);
+  ctx.lineTo(0.5, -11.5);
+  ctx.closePath();
+  ctx.fillStyle = bodyBase;
+  ctx.fill();
+  ctx.strokeStyle = outlineCol;
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.restore();
+}
 
 const queuedBackStems: QueuedStem[] = [];
 const queuedFrontStems: QueuedStem[] = [];
 const queuedBackFlowers: QueuedFlower[] = [];
 const queuedFrontFlowers: QueuedFlower[] = [];
+const reusableStemGeomMap = new Map<number, ComputedStemGeometry>();
 
 export function renderGardenFrame(opts: RenderFrameOptions): void {
   const {
@@ -3141,6 +3723,9 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     butterflies,
     stampedFlowers,
     witherAsh,
+    waterDrops,
+    waterSplashes,
+    wateringTool,
     celebrateAt,
     posterMotion,
     perchesOut,
@@ -3236,10 +3821,14 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
   backFlowers.length = 0;
   frontFlowers.length = 0;
 
+  const boilStr = settings.boilStrength ?? 1;
+  const letterStemGeoms = reusableStemGeomMap;
   for (const letter of letters) {
     if (letter.char === ' ') continue;
+    letterStemGeoms.clear();
     for (const stem of letter.stems) {
-      const geom = computeStemGeometry(letter, stem, fontSize, now, settings, pointer, posterMotion);
+      const geom = computeStemGeometry(letter, stem, fontSize, now, settings, pointer, posterMotion, letterStemGeoms);
+      letterStemGeoms.set(stem.id, geom);
       if (geom.growth <= 0.015 || geom.alpha <= 0.01) continue;
 
       const isFront = stem.layer === 'front';
@@ -3251,10 +3840,11 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
 
       if (stem.hasFlower && geom.bloomScale > 0.03) {
         const tip = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
-        const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
+        const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth, SCRATCH_BZ_TAN);
         const unfurlDir = stem.id % 2 === 0 ? 1 : -1;
         const unfurlTwist = Math.pow(1 - geom.bloomProgress, 2) * -0.52 * unfurlDir;
-        const angle = Math.atan2(tan.y, tan.x) + stem.flowerRotation + unfurlTwist;
+        const flBoil = boilJitter(settings.boil, stem.boilSeed + 31, now, 0.045, boilStr, BOIL_FL);
+        const angle = Math.atan2(tan.y, tan.x) + stem.flowerRotation + unfurlTwist + flBoil.x;
         const baseRadius = stem.flowerSize * fontSize;
         const radius = baseRadius * geom.bloomScale;
         const perchId = `${letter.id}-${stem.id}`;
@@ -3270,6 +3860,8 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
           alpha: geom.alpha,
           witherProgress: geom.witherProgress,
           bloomProgress: geom.bloomProgress,
+          waterLevel: stem.waterLevel,
+          lastWateredAt: stem.lastWateredAt,
         };
 
         if (isFront) {
@@ -3282,16 +3874,67 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
           perchesOut.push({ id: perchId, x: tip.x, y: tip.y, flowerSize: radius });
         }
       }
+
+      // Watered side blossoms sprouting directly along stems & leaf axils
+      if (stem.sideFlowers && stem.sideFlowers.length > 0) {
+        for (let sfi = 0; sfi < stem.sideFlowers.length; sfi++) {
+          const sf = stem.sideFlowers[sfi];
+          if (sf.t < geom.startT + 0.04 || geom.growth < sf.t + 0.05) continue;
+          const bornRaw = sf.bornAt ? clamp((now - sf.bornAt) / 480, 0, 1) : 1;
+          const sfRaw = Math.min(clamp((geom.growth - sf.t) / 0.24, 0, 1), bornRaw);
+          const sfScale = geom.witherProgress > 0
+            ? Math.max(0, sfRaw * (1 - easeInOutCubic(clamp((geom.witherProgress - 0.08) / 0.92, 0, 1)) * 0.84))
+            : easeFluidBloom(sfRaw);
+          if (sfScale <= 0.03) continue;
+
+          const pt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, sf.t, SCRATCH_BZ_PT);
+          const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, sf.t, SCRATCH_BZ_TAN);
+          const stemAng = Math.atan2(tan.y, tan.x);
+          const petioleAng = stemAng + sf.angle * (0.38 + 0.62 * easeOutQuart(sfRaw));
+          const stalkDist = sf.stalkLen * fontSize * (0.35 + 0.65 * easeOutCubic(sfRaw));
+          const sfTip: Vec2 = {
+            x: pt.x + Math.cos(petioleAng) * stalkDist,
+            y: pt.y + Math.sin(petioleAng) * stalkDist,
+          };
+          const sfBoil = boilJitter(settings.boil, stem.boilSeed + 53 + sfi * 7, now, 0.05, boilStr, BOIL_SF);
+          const sfTwist = Math.pow(1 - sfRaw, 2) * -0.46 * (sfi % 2 === 0 ? 1 : -1);
+          const baseRadius = sf.size * fontSize;
+          const entry: QueuedFlower = {
+            tip: sfTip,
+            angle: petioleAng + sf.rotation + sfTwist + sfBoil.x,
+            baseRadius,
+            radius: baseRadius * sfScale,
+            variant: sf.variant,
+            petalSeed: sf.petalSeed,
+            id: stem.id * 17 + sfi + 1,
+            alpha: geom.alpha,
+            witherProgress: geom.witherProgress,
+            bloomProgress: sfRaw,
+            waterLevel: Math.min(1, stem.waterLevel ?? 0),
+            lastWateredAt: sf.bornAt,
+          };
+
+          if (isFront) {
+            frontFlowers.push(entry);
+          } else {
+            backFlowers.push(entry);
+          }
+        }
+      }
     }
   }
+  letterStemGeoms.clear();
 
   const isCompactCanvas = width < 640;
+  const totalActiveStems = backStems.length + frontStems.length;
+  const useLodCompact = isCompactCanvas || totalActiveStems > 48;
 
   const paintStemItem = ({ stem, geom }: QueuedStem) => {
     ctx.save();
     ctx.globalAlpha = geom.alpha;
 
-    const baseWidth = Math.max(2.0, stem.thickness * fontSize);
+    const depthTaper = Math.max(0.56, 1 - (stem.branchDepth ?? 0) * 0.13);
+    const baseWidth = Math.max(1.75, stem.thickness * fontSize * depthTaper);
 
     if (geom.startT > 0.02) {
       drawTaperedStem(
@@ -3308,7 +3951,7 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
         geom.witherProgress,
         settings.vinesEnabled,
         false,
-        isCompactCanvas,
+        useLodCompact,
         stem.flowerVariant,
         stem.hasFlower
       );
@@ -3327,18 +3970,37 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       geom.witherProgress,
       settings.vinesEnabled,
       stem.hasArtBreak,
-      isCompactCanvas,
+      useLodCompact,
       stem.flowerVariant,
       stem.hasFlower
     );
 
-    // Curling vine tendrils (controlled by Vines On/Off; curated natural length)
+    // Subtle luminous advancing shoot-tip bud while vine is actively extending
+    if (geom.growth > 0.06 && geom.growth < 0.96 && geom.witherProgress < 0.02 && !posterMotion) {
+      const tipPt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth, SCRATCH_BZ_PT);
+      const tipFade = Math.sin(clamp((geom.growth - 0.06) / 0.90, 0, 1) * Math.PI);
+      const budR = Math.max(1.5, baseWidth * 0.62);
+      ctx.save();
+      ctx.translate(tipPt.x, tipPt.y);
+      if (!useLodCompact && settings.glow > 0.05) {
+        drawSoftGlow(ctx, budR * 4.4, palette.line, tipFade * (isLightBg ? 0.16 : 0.34) * settings.glow);
+      }
+      ctx.fillStyle = rgba(palette.line, tipFade * 0.85);
+      ctx.beginPath();
+      ctx.arc(0, 0, budR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Curling vine tendrils (controlled by Vines On/Off; supports dynamic bornAt sprout animation)
     if (settings.vinesEnabled) {
       for (const td of stem.tendrils) {
         if (td.t < geom.startT + 0.04 || geom.growth < td.t + 0.04) continue;
-        const progress = clamp((geom.growth - td.t) / 0.28, 0, 1) * (1 - geom.witherProgress * 0.75);
-        const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, td.t);
-        const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, td.t);
+        const bornP = td.bornAt ? easeOutCubic(clamp((now - td.bornAt) / 480, 0, 1)) : 1;
+        const progress = clamp((geom.growth - td.t) / 0.28, 0, 1) * bornP * (1 - geom.witherProgress * 0.75);
+        if (progress <= 0.02) continue;
+        const pt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, td.t, SCRATCH_BZ_PT);
+        const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, td.t, SCRATCH_BZ_TAN);
         drawTendril(
           ctx,
           pt,
@@ -3359,8 +4021,8 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
     for (const bd of stem.buds) {
       if (bd.t < geom.startT + 0.04 || geom.growth < bd.t + 0.06) continue;
       const progress = clamp((geom.growth - bd.t) / 0.28, 0, 1) * (1 - geom.witherProgress * 0.9);
-      const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, bd.t);
-      const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, bd.t);
+      const pt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, bd.t, SCRATCH_BZ_PT);
+      const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, bd.t, SCRATCH_BZ_TAN);
       drawFlowerBud(
         ctx,
         pt,
@@ -3373,48 +4035,130 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       );
     }
 
-    // Species-specific veined leaves + glistening dewdrops
-    for (const leaf of stem.leaves) {
+    // Delicate connecting petioles for watered side flowers growing along stems & leaf axils
+    if (stem.sideFlowers && stem.sideFlowers.length > 0) {
+      const stalkCol = geom.witherProgress > 0.02 ? mixHex(palette.stem, pMix.stemWithered, geom.witherProgress) : palette.stem;
+      ctx.strokeStyle = stalkCol;
+      ctx.lineCap = 'round';
+      for (let sfi = 0; sfi < stem.sideFlowers.length; sfi++) {
+        const sf = stem.sideFlowers[sfi];
+        if (sf.t < geom.startT + 0.04 || geom.growth < sf.t + 0.05) continue;
+        const bornRaw = sf.bornAt ? clamp((now - sf.bornAt) / 480, 0, 1) : 1;
+        const sfRaw = Math.min(clamp((geom.growth - sf.t) / 0.24, 0, 1), bornRaw);
+        if (sfRaw <= 0.04) continue;
+        const pt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, sf.t, SCRATCH_BZ_PT);
+        const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, sf.t, SCRATCH_BZ_TAN);
+        const stemAng = Math.atan2(tan.y, tan.x);
+        const petioleAng = stemAng + sf.angle * (0.38 + 0.62 * easeOutQuart(sfRaw));
+        const stalkDist = sf.stalkLen * fontSize * (0.35 + 0.65 * easeOutCubic(sfRaw));
+        const endX = pt.x + Math.cos(petioleAng) * stalkDist;
+        const endY = pt.y + Math.sin(petioleAng) * stalkDist;
+        const midX = (pt.x + endX) * 0.5 + Math.cos(petioleAng + Math.PI * 0.5) * stalkDist * 0.16;
+        const midY = (pt.y + endY) * 0.5 + Math.sin(petioleAng + Math.PI * 0.5) * stalkDist * 0.16;
+        ctx.lineWidth = Math.max(1.25, baseWidth * 0.48);
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.quadraticCurveTo(midX, midY, endX, endY);
+        ctx.stroke();
+      }
+    }
+
+    // Traveling luminous sap-vitality shimmer pulse racing up watered / freshly branching stems
+    if (stem.growthPulseAt && geom.witherProgress < 0.04 && geom.growth > 0.12) {
+      const pulseAge = (now - stem.growthPulseAt) / 760;
+      if (pulseAge >= 0 && pulseAge < 1) {
+        const pulseT = clamp(easeOutCubic(pulseAge) * geom.growth, geom.startT, geom.growth);
+        const pulsePt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, pulseT, SCRATCH_BZ_PT);
+        const pulseFade = Math.sin(pulseAge * Math.PI);
+        ctx.save();
+        ctx.translate(pulsePt.x, pulsePt.y);
+        if (!useLodCompact) {
+          drawSoftGlow(ctx, baseWidth * 5.2, '#7DD3FC', pulseFade * (isLightBg ? 0.24 : 0.44));
+        }
+        ctx.fillStyle = rgba('#E0F2FE', pulseFade * 0.92);
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1.5, baseWidth * 0.62), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Delicate luminous bud-burst collar ring at the parent junction when a continuation branch first sprouts
+    if (stem.parentStemId != null && geom.growth < 0.85 && geom.witherProgress < 0.04) {
+      const jFade = (1 - geom.growth / 0.85) * (1 - geom.growth / 0.85);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(geom.p0.x, geom.p0.y, baseWidth * (1.2 + geom.growth * 3.0), 0, Math.PI * 2);
+      ctx.strokeStyle = rgba('#7DD3FC', jFade * 0.56);
+      ctx.lineWidth = Math.max(0.8, jFade * 1.6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Species-specific veined leaves + glistening dewdrops (watered leaves plump smoothly with bounded swell)
+    const leafWaterScale = 1 + Math.min(0.42, computeWaterVineStretch(stem.waterLevel ?? 0) * 0.52);
+    for (let li = 0; li < stem.leaves.length; li++) {
+      const leaf = stem.leaves[li];
       if (leaf.t < geom.startT + 0.04 || geom.growth < leaf.t + 0.05) continue;
-      const leafProgress = clamp((geom.growth - leaf.t) / 0.25, 0, 1);
+      const bornP = leaf.bornAt ? clamp((now - leaf.bornAt) / 420, 0, 1) : 1;
+      const leafProgress = Math.min(clamp((geom.growth - leaf.t) / 0.26, 0, 1), bornP);
       const leafScale = geom.witherProgress > 0
         ? leafProgress * (1 - easeInOutCubic(geom.witherProgress) * 0.72)
         : easeOutBack(leafProgress);
       if (leafScale <= 0.04) continue;
 
-      const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t);
-      const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t);
+      const pt = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t, SCRATCH_BZ_PT);
+      const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t, SCRATCH_BZ_TAN);
       const stemAng = Math.atan2(tan.y, tan.x);
+      const leafBoil = boilJitter(settings.boil, stem.boilSeed + 19 + li * 5, now, 0.055, boilStr, BOIL_LF);
+      // Organic unfolding splay: leaves begin tucked near the vine and swing outward gracefully as they open
+      const unfoldAngle = leaf.angle * (0.28 + 0.72 * easeOutQuart(leafProgress)) + leafBoil.x;
       drawLeaf(
         ctx,
         pt,
         stemAng,
-        leaf.angle,
-        leaf.size * fontSize * leafScale,
+        unfoldAngle,
+        leaf.size * fontSize * leafScale * leafWaterScale,
         leaf.curve,
-        leaf.hasDewdrop,
+        leaf.hasDewdrop && !useLodCompact,
         geom.witherProgress,
         palette,
         settings.vinesEnabled,
         stem.flowerVariant
       );
+
+      // Subtle fresh aqua bud-burst glint right when a watered leaf unfurls on the vine
+      if (leaf.bornAt && geom.witherProgress < 0.04) {
+        const budAge = (now - leaf.bornAt) / 440;
+        if (budAge >= 0 && budAge < 1) {
+          const budFade = (1 - budAge) * (1 - budAge);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, Math.max(2.2, fontSize * 0.02 + easeOutCubic(budAge) * fontSize * 0.065), 0, Math.PI * 2);
+          ctx.strokeStyle = rgba('#7DD3FC', budFade * (isLightBg ? 0.36 : 0.56));
+          ctx.lineWidth = Math.max(0.75, budFade * 1.45);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
     }
 
-    // Pure leafy shoots (stems without a flower) end in a graceful forked twin/triple leaf spray
-    if (!stem.hasFlower && geom.growth > 0.34) {
+    // Pure leafy shoots (or freshly unlocked shoots fading out terminal leaves) end in a graceful forked leaf spray
+    const unlockFade = stem.bloomUnlockedAt ? clamp(1 - (now - stem.bloomUnlockedAt) / 360, 0, 1) : 1;
+    if ((!stem.hasFlower || unlockFade > 0.02) && geom.growth > 0.34) {
       const tipProgress = clamp((geom.growth - 0.34) / 0.56, 0, 1);
-      const tipScale = geom.witherProgress > 0
+      const tipScale = (geom.witherProgress > 0
         ? tipProgress * (1 - easeInOutCubic(geom.witherProgress) * 0.76)
-        : easeOutBack(tipProgress);
+        : easeOutBack(tipProgress)) * unlockFade;
       if (tipScale > 0.05) {
-        const tip = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
-        const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
+        const tip = evalCubicBezierTo(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth, SCRATCH_BZ_PT);
+        const tan = evalCubicBezierTangentTo(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth, SCRATCH_BZ_TAN);
         drawTerminalLeafCluster(
           ctx,
           tip,
           Math.atan2(tan.y, tan.x),
           fontSize,
-          tipScale,
+          tipScale * leafWaterScale,
           geom.witherProgress,
           palette,
           settings.vinesEnabled,
@@ -3498,7 +4242,21 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
       ctx.stroke();
     }
 
-    paintVariantGlow(ctx, fl.variant, r, palette, glowBoost, isLightBg, fl.witherProgress);
+    // Subtle fresh dew-shimmer pulse when actively watered
+    if (fl.lastWateredAt && fl.witherProgress < 0.02) {
+      const waterAge = (now - fl.lastWateredAt) / 680;
+      if (waterAge >= 0 && waterAge < 1) {
+        const wFade = (1 - waterAge) * (1 - waterAge);
+        drawSoftGlow(ctx, r * (1.85 + waterAge * 0.5), '#7DD3FC', wFade * (isLightBg ? 0.16 : 0.30));
+        ctx.beginPath();
+        ctx.arc(0, 0, r * (0.95 + easeOutCubic(waterAge) * 0.72), 0, Math.PI * 2);
+        ctx.strokeStyle = rgba('#7DD3FC', wFade * 0.44);
+        ctx.lineWidth = Math.max(0.85, wFade * 1.6);
+        ctx.stroke();
+      }
+    }
+
+    paintVariantGlow(ctx, fl.variant, r, palette, glowBoost + (fl.waterLevel ?? 0) * 0.22, isLightBg, fl.witherProgress);
 
     // Use supersampled cached sprite for both unfurling and steady blooms (huge speedup on mobile & rapid typing)
     if (!isPaletteTransitioning && fl.witherProgress <= 0.005 && r >= 6) {
@@ -3866,7 +4624,19 @@ export function renderGardenFrame(opts: RenderFrameOptions): void {
 
   // 8. Visiting butterflies
   for (const b of butterflies) {
-    drawButterfly(ctx, b, palette);
+    drawButterfly(ctx, b, palette, pMix);
+  }
+
+  // 9. Sparkling unified world-space watering stream, splashes & crafted watering can tool
+  const hasActiveWater =
+    (waterDrops && waterDrops.length > 0) ||
+    (waterSplashes && waterSplashes.length > 0) ||
+    (wateringTool && wateringTool.visible && (wateringTool.pourBlend ?? (wateringTool.pouring ? 1 : 0)) > 0.03);
+  if (hasActiveWater) {
+    drawWaterEffects(ctx, waterDrops, waterSplashes, wateringTool, palette, pMix, now);
+  }
+  if (wateringTool && wateringTool.visible) {
+    drawWateringCan(ctx, wateringTool, pMix, now);
   }
 
   backStems.length = 0;
@@ -4069,10 +4839,43 @@ export function buildGardenSVG(
 
   const fontOpt = getFontOption(settings.fontId);
   const isLightBg = relativeLuminance(palette.bg) > 0.36;
+  const stemHighlight = mixHex(palette.stem, '#FFFFFF', isLightBg ? 0.16 : 0.28);
+  const stemShadow = mixHex(palette.stem, palette.vein, 0.38);
+
+  // De Casteljau cubic Bezier sub-segment [t0, t1] -> true smooth SVG cubic C command
+  const subCubicPath = (p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t0: number, t1: number): string => {
+    const lerpPt = (a: Vec2, b: Vec2, t: number): Vec2 => ({
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+    });
+    const splitRight = (a: Vec2, b: Vec2, c: Vec2, d: Vec2, t: number) => {
+      const ab = lerpPt(a, b, t);
+      const bc = lerpPt(b, c, t);
+      const cd = lerpPt(c, d, t);
+      const abc = lerpPt(ab, bc, t);
+      const bcd = lerpPt(bc, cd, t);
+      const abcd = lerpPt(abc, bcd, t);
+      return [abcd, bcd, cd, d] as const;
+    };
+    const splitLeft = (a: Vec2, b: Vec2, c: Vec2, d: Vec2, t: number) => {
+      const ab = lerpPt(a, b, t);
+      const bc = lerpPt(b, c, t);
+      const cd = lerpPt(c, d, t);
+      const abc = lerpPt(ab, bc, t);
+      const bcd = lerpPt(bc, cd, t);
+      const abcd = lerpPt(abc, bcd, t);
+      return [a, ab, abc, abcd] as const;
+    };
+    const [a0, a1, a2, a3] = t0 > 0.001 ? splitRight(p0, p1, p2, p3, t0) : [p0, p1, p2, p3];
+    const localT = clamp((t1 - t0) / Math.max(0.0001, 1 - t0), 0.01, 1);
+    const [b0, b1, b2, b3] = localT < 0.999 ? splitLeft(a0, a1, a2, a3, localT) : [a0, a1, a2, a3];
+    return `M${b0.x.toFixed(2)},${b0.y.toFixed(2)} C${b1.x.toFixed(2)},${b1.y.toFixed(2)} ${b2.x.toFixed(2)},${b2.y.toFixed(2)} ${b3.x.toFixed(2)},${b3.y.toFixed(2)}`;
+  };
+
   const lines: string[] = [];
   lines.push(`<?xml version="1.0" encoding="UTF-8"?>`);
   lines.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet">`
   );
   lines.push(`<defs>`);
   lines.push(
@@ -4082,11 +4885,19 @@ export function buildGardenSVG(
     `<radialGradient id="tgGlow" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${palette.flower}" stop-opacity="${(0.32 * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.flower}" stop-opacity="0"/></radialGradient>`
   );
   lines.push(
-    `<radialGradient id="tgBgA" cx="20%" cy="20%" r="65%"><stop offset="0%" stop-color="${palette.flower}" stop-opacity="${((isLightBg ? 0.1 : 0.22) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.flower}" stop-opacity="0"/></radialGradient>`
+    `<radialGradient id="tgBgA" cx="18%" cy="18%" r="65%"><stop offset="0%" stop-color="${palette.flower}" stop-opacity="${((isLightBg ? 0.11 : 0.24) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.flower}" stop-opacity="0"/></radialGradient>`
   );
   lines.push(
-    `<radialGradient id="tgBgB" cx="82%" cy="80%" r="62%"><stop offset="0%" stop-color="${palette.stem}" stop-opacity="${((isLightBg ? 0.09 : 0.20) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.stem}" stop-opacity="0"/></radialGradient>`
+    `<radialGradient id="tgBgB" cx="84%" cy="82%" r="64%"><stop offset="0%" stop-color="${palette.stem}" stop-opacity="${((isLightBg ? 0.09 : 0.22) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.stem}" stop-opacity="0"/></radialGradient>`
   );
+  lines.push(
+    `<radialGradient id="tgBgC" cx="52%" cy="48%" r="52%"><stop offset="0%" stop-color="${palette.line}" stop-opacity="${((isLightBg ? 0.05 : 0.12) * settings.glow).toFixed(2)}"/><stop offset="100%" stop-color="${palette.line}" stop-opacity="0"/></radialGradient>`
+  );
+  if (settings.textStyle === 'glow') {
+    lines.push(
+      `<filter id="tgTextGlow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="${Math.max(2.5, fontSize * 0.045).toFixed(1)}" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`
+    );
+  }
   if (settings.textStyle === 'chrome') {
     lines.push(
       `<linearGradient id="tgChrome" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="45%" stop-color="#334155"/><stop offset="55%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="${palette.line}"/></linearGradient>`
@@ -4101,27 +4912,46 @@ export function buildGardenSVG(
   if (settings.glow > 0.02) {
     lines.push(`<rect width="100%" height="100%" fill="url(#tgBgA)"/>`);
     lines.push(`<rect width="100%" height="100%" fill="url(#tgBgB)"/>`);
+    lines.push(`<rect width="100%" height="100%" fill="url(#tgBgC)"/>`);
   }
 
   const backSvg: string[] = [];
   const frontSvg: string[] = [];
+  const moteAnchors: Vec2[] = [];
 
+  const svgStemGeoms = new Map<number, ComputedStemGeometry>();
   for (const letter of letters) {
     if (letter.char === ' ' || letter.status !== 'active') continue;
+    svgStemGeoms.clear();
     for (const stem of letter.stems) {
-      const geom = computeStemGeometry(letter, stem, fontSize, now, settings, null);
+      const geom = computeStemGeometry(
+        letter,
+        stem,
+        fontSize,
+        now,
+        { ...settings, boil: false },
+        null,
+        undefined,
+        svgStemGeoms
+      );
+      svgStemGeoms.set(stem.id, geom);
       if (geom.growth <= 0.05) continue;
       const baseW = Math.max(2, stem.thickness * fontSize);
       const bucket = stem.layer === 'front' ? frontSvg : backSvg;
 
-      const pts: string[] = [];
-      const steps = 16;
-      for (let i = 0; i <= steps; i++) {
-        const t = geom.startT + (geom.growth - geom.startT) * (i / steps);
-        const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, t);
-        pts.push(`${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`);
+      // True smooth cubic Bezier stem path + subtle luminous inner vein highlight
+      const stemPathD = subCubicPath(geom.p0, geom.p1, geom.p2, geom.p3, geom.startT, geom.growth);
+      bucket.push(
+        `<path d="${stemPathD}" fill="none" stroke="${stemShadow}" stroke-width="${(baseW * 0.94).toFixed(2)}" stroke-linecap="round" opacity="0.42"/>`
+      );
+      bucket.push(
+        `<path d="${stemPathD}" fill="none" stroke="${palette.stem}" stroke-width="${(baseW * 0.78).toFixed(2)}" stroke-linecap="round"/>`
+      );
+      if (settings.vinesEnabled) {
+        bucket.push(
+          `<path d="${stemPathD}" fill="none" stroke="${stemHighlight}" stroke-width="${Math.max(0.75, baseW * 0.24).toFixed(2)}" stroke-linecap="round" opacity="0.55"/>`
+        );
       }
-      bucket.push(`<path d="${pts.join(' ')}" fill="none" stroke="${palette.stem}" stroke-width="${(baseW * 0.78).toFixed(1)}" stroke-linecap="round"/>`);
 
       // Prominent curved rose prickle thorns in vector SVG export
       if (stem.flowerVariant === 'rose' || stem.flowerVariant === 'doodle') {
@@ -4141,7 +4971,9 @@ export function buildGardenSVG(
           const pA = `${(pt.x - tx * thSz * 0.55).toFixed(1)},${(pt.y - ty * thSz * 0.55).toFixed(1)}`;
           const pTip = `${(pt.x + nx * thSz * 1.5 * s - tx * thSz * 0.6).toFixed(1)},${(pt.y + ny * thSz * 1.5 * s - ty * thSz * 0.6).toFixed(1)}`;
           const pB = `${(pt.x + tx * thSz * 0.65).toFixed(1)},${(pt.y + ty * thSz * 0.65).toFixed(1)}`;
-          bucket.push(`<path data-thorn="rose" d="M${pA} Q${(pt.x + nx * thSz * 0.75 * s).toFixed(1)},${(pt.y + ny * thSz * 0.75 * s).toFixed(1)} ${pTip} Q${(pt.x + nx * thSz * 0.35 * s).toFixed(1)},${(pt.y + ny * thSz * 0.35 * s).toFixed(1)} ${pB} Z" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.7"/>`);
+          bucket.push(
+            `<path data-thorn="rose" d="M${pA} Q${(pt.x + nx * thSz * 0.75 * s).toFixed(1)},${(pt.y + ny * thSz * 0.75 * s).toFixed(1)} ${pTip} Q${(pt.x + nx * thSz * 0.35 * s).toFixed(1)},${(pt.y + ny * thSz * 0.35 * s).toFixed(1)} ${pB} Z" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.7"/>`
+          );
         }
       }
 
@@ -4153,7 +4985,7 @@ export function buildGardenSVG(
           const deg = ((Math.atan2(tan.y, tan.x) + td.angle) * 180) / Math.PI;
           const sz = td.size * fontSize;
           const tPts: string[] = [];
-          const tSteps = 22;
+          const tSteps = 26;
           for (let k = 0; k <= tSteps; k++) {
             const frac = k / tSteps;
             const sx = frac * sz * 1.24;
@@ -4172,15 +5004,46 @@ export function buildGardenSVG(
         }
       }
 
-      const emitSvgLeaf = (px: number, py: number, deg: number, len: number, isTerminal = false) => {
-        const wid = len * (stem.flowerVariant === 'tulip' ? 0.26 : 0.42);
-        const effLen = stem.flowerVariant === 'tulip' ? len * 1.28 : len;
+      const emitSvgLeaf = (
+        px: number,
+        py: number,
+        deg: number,
+        len: number,
+        isTerminal = false,
+        hasDewdrop = false
+      ) => {
+        const variant = stem.flowerVariant;
+        const isTulip = variant === 'tulip';
+        const isLotus = variant === 'lotus';
+        const wid = len * (isTulip ? 0.24 : isLotus ? 0.54 : 0.42);
+        const effLen = isTulip ? len * 1.32 : isLotus ? len * 0.96 : len;
+
+        let leafPath: string;
+        if (variant === 'rose') {
+          // Subtle serrated rose leaflet silhouette
+          leafPath = `M0,0 C${(effLen * 0.24).toFixed(1)},${(-wid * 0.92).toFixed(1)} ${(effLen * 0.56).toFixed(1)},${(-wid * 0.98).toFixed(1)} ${(effLen * 0.76).toFixed(1)},${(-wid * 0.42).toFixed(1)} L${effLen.toFixed(1)},0 L${(effLen * 0.76).toFixed(1)},${(wid * 0.42).toFixed(1)} C${(effLen * 0.56).toFixed(1)},${(wid * 0.98).toFixed(1)} ${(effLen * 0.24).toFixed(1)},${(wid * 0.92).toFixed(1)} 0,0 Z`;
+        } else if (isLotus) {
+          // Rounded lily-pad silhouette
+          leafPath = `M0,0 C${(effLen * 0.28).toFixed(1)},${(-wid * 1.15).toFixed(1)} ${(effLen * 0.88).toFixed(1)},${(-wid * 0.95).toFixed(1)} ${effLen.toFixed(1)},0 C${(effLen * 0.88).toFixed(1)},${(wid * 0.95).toFixed(1)} ${(effLen * 0.28).toFixed(1)},${(wid * 1.15).toFixed(1)} 0,0 Z`;
+        } else {
+          leafPath = `M0,0 C${(effLen * 0.32).toFixed(1)},${(-wid).toFixed(1)} ${(effLen * 0.75).toFixed(1)},${(-wid * 0.5).toFixed(1)} ${effLen.toFixed(1)},0 C${(effLen * 0.75).toFixed(1)},${(wid * 0.55).toFixed(1)} ${(effLen * 0.32).toFixed(1)},${(wid * 0.85).toFixed(1)} 0,0 Z`;
+        }
+
+        const veins = settings.vinesEnabled
+          ? `<line x1="${(effLen * 0.08).toFixed(1)}" y1="0" x2="${(effLen * 0.86).toFixed(1)}" y2="0" stroke="${palette.vein}" stroke-width="1.05" stroke-linecap="round"/>` +
+            `<line x1="${(effLen * 0.36).toFixed(1)}" y1="0" x2="${(effLen * 0.56).toFixed(1)}" y2="${(-wid * 0.44).toFixed(1)}" stroke="${palette.vein}" stroke-width="0.7" stroke-linecap="round" opacity="0.65"/>` +
+            `<line x1="${(effLen * 0.46).toFixed(1)}" y1="0" x2="${(effLen * 0.66).toFixed(1)}" y2="${(wid * 0.42).toFixed(1)}" stroke="${palette.vein}" stroke-width="0.7" stroke-linecap="round" opacity="0.65"/>`
+          : '';
+        const dew =
+          hasDewdrop && effLen > 12
+            ? `<circle cx="${(effLen * 0.58).toFixed(1)}" cy="${(-wid * 0.22).toFixed(1)}" r="${Math.max(1.3, effLen * 0.065).toFixed(1)}" fill="#FFFFFF" opacity="0.78"/>`
+            : '';
+
         bucket.push(
           `<g${isTerminal ? ' data-terminal-leaf="true"' : ''} transform="translate(${px.toFixed(1)},${py.toFixed(1)}) rotate(${deg.toFixed(1)})">` +
-            `<path d="M0,0 C${(effLen * 0.32).toFixed(1)},${(-wid).toFixed(1)} ${(effLen * 0.75).toFixed(1)},${(-wid * 0.5).toFixed(1)} ${effLen.toFixed(1)},0 C${(effLen * 0.75).toFixed(1)},${(wid * 0.55).toFixed(1)} ${(effLen * 0.32).toFixed(1)},${(wid * 0.85).toFixed(1)} 0,0 Z" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.9"/>` +
-            (settings.vinesEnabled
-              ? `<line x1="${(effLen * 0.08).toFixed(1)}" y1="0" x2="${(effLen * 0.86).toFixed(1)}" y2="0" stroke="${palette.vein}" stroke-width="1.15" stroke-linecap="round"/>`
-              : '') +
+            `<path d="${leafPath}" fill="${palette.stem}" stroke="${palette.vein}" stroke-width="0.85"/>` +
+            veins +
+            dew +
             `</g>`
         );
       };
@@ -4190,7 +5053,46 @@ export function buildGardenSVG(
         const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t);
         const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, leaf.t);
         const deg = ((Math.atan2(tan.y, tan.x) + leaf.angle) * 180) / Math.PI;
-        emitSvgLeaf(pt.x, pt.y, deg, leaf.size * fontSize, false);
+        emitSvgLeaf(pt.x, pt.y, deg, leaf.size * fontSize, false, leaf.hasDewdrop);
+      }
+
+      // Unopened delicate flower buds
+      for (const bud of stem.buds) {
+        if (bud.t < geom.startT + 0.04 || geom.growth < bud.t + 0.06) continue;
+        const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, bud.t);
+        const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, bud.t);
+        const ang = Math.atan2(tan.y, tan.x) + bud.angle;
+        const sl = bud.stemLen * fontSize;
+        const bx = pt.x + Math.cos(ang) * sl;
+        const by = pt.y + Math.sin(ang) * sl;
+        const br = bud.budSize * fontSize;
+        const deg = (ang * 180) / Math.PI;
+        bucket.push(
+          `<line x1="${pt.x.toFixed(1)}" y1="${pt.y.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke="${palette.stem}" stroke-width="${Math.max(1.1, baseW * 0.44).toFixed(1)}" stroke-linecap="round"/>` +
+            `<g transform="translate(${bx.toFixed(1)},${by.toFixed(1)}) rotate(${deg.toFixed(1)})">` +
+            `<path d="M0,0 C${(br * 0.45).toFixed(1)},${(-br * 0.72).toFixed(1)} ${(br * 1.25).toFixed(1)},${(-br * 0.45).toFixed(1)} ${(br * 1.65).toFixed(1)},0 C${(br * 1.25).toFixed(1)},${(br * 0.45).toFixed(1)} ${(br * 0.45).toFixed(1)},${(br * 0.72).toFixed(1)} 0,0 Z" fill="${palette.flower}" stroke="${palette.line}" stroke-width="0.8"/>` +
+            `<path d="M0,0 Q${(br * 0.5).toFixed(1)},${(-br * 0.55).toFixed(1)} ${(br * 0.85).toFixed(1)},${(-br * 0.25).toFixed(1)} M0,0 Q${(br * 0.5).toFixed(1)},${(br * 0.55).toFixed(1)} ${(br * 0.85).toFixed(1)},${(br * 0.25).toFixed(1)}" fill="none" stroke="${palette.stem}" stroke-width="1.15" stroke-linecap="round"/>` +
+            `</g>`
+        );
+      }
+
+      if (stem.sideFlowers && stem.sideFlowers.length > 0) {
+        for (const sf of stem.sideFlowers) {
+          if (sf.t < geom.startT + 0.04 || geom.growth < sf.t + 0.05) continue;
+          const pt = evalCubicBezier(geom.p0, geom.p1, geom.p2, geom.p3, sf.t);
+          const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, sf.t);
+          const petioleAng = Math.atan2(tan.y, tan.x) + sf.angle;
+          const stalkDist = sf.stalkLen * fontSize;
+          const endX = pt.x + Math.cos(petioleAng) * stalkDist;
+          const endY = pt.y + Math.sin(petioleAng) * stalkDist;
+          const deg = ((petioleAng + sf.rotation) * 180) / Math.PI;
+          bucket.push(
+            `<line x1="${pt.x.toFixed(1)}" y1="${pt.y.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${endY.toFixed(1)}" stroke="${palette.stem}" stroke-width="${Math.max(1.2, baseW * 0.48).toFixed(1)}" stroke-linecap="round"/>`
+          );
+          bucket.push(
+            `<g transform="translate(${endX.toFixed(1)},${endY.toFixed(1)}) rotate(${deg.toFixed(1)})">${buildFlowerSVGGroup(sf.variant, sf.size * fontSize, palette, settings.glow, isLightBg)}</g>`
+          );
+        }
       }
 
       if (stem.hasFlower && geom.bloomScale > 0.1) {
@@ -4198,6 +5100,7 @@ export function buildGardenSVG(
         const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
         const deg = ((Math.atan2(tan.y, tan.x) + stem.flowerRotation) * 180) / Math.PI;
         const r = stem.flowerSize * fontSize * geom.bloomScale;
+        if (moteAnchors.length < 16) moteAnchors.push(tip);
 
         bucket.push(
           `<g transform="translate(${tip.x.toFixed(1)},${tip.y.toFixed(1)}) rotate(${deg.toFixed(1)})">${buildFlowerSVGGroup(stem.flowerVariant, r, palette, settings.glow, isLightBg)}</g>`
@@ -4208,13 +5111,13 @@ export function buildGardenSVG(
         const tan = evalCubicBezierTangent(geom.p0, geom.p1, geom.p2, geom.p3, geom.growth);
         const baseDeg = (Math.atan2(tan.y, tan.x) * 180) / Math.PI;
         const tLen = fontSize * 0.155;
-        emitSvgLeaf(tip.x, tip.y, baseDeg - 28, tLen, true);
-        emitSvgLeaf(tip.x, tip.y, baseDeg + 30, tLen * 0.88, true);
+        emitSvgLeaf(tip.x, tip.y, baseDeg - 28, tLen, true, false);
+        emitSvgLeaf(tip.x, tip.y, baseDeg + 30, tLen * 0.88, true, false);
       }
     }
   }
 
-  lines.push(`<g>${backSvg.join('')}</g>`);
+  lines.push(`<g data-layer="back-botanicals">${backSvg.join('')}</g>`);
 
   const textFill = settings.textStyle === 'outline'
     ? 'none'
@@ -4233,8 +5136,9 @@ export function buildGardenSVG(
     settings.textStyle === 'prism' ||
     settings.textStyle === 'chrome' ||
     settings.textStyle === 'glow'
-      ? ` stroke="${settings.textStyle === 'glow' ? palette.flower : palette.text}" stroke-width="${Math.max(1.4, fontSize * 0.022).toFixed(1)}"`
+      ? ` stroke="${settings.textStyle === 'glow' ? palette.flower : palette.text}" stroke-width="${Math.max(1.4, fontSize * 0.022).toFixed(1)}" stroke-linejoin="round"`
       : '';
+  const textFilter = settings.textStyle === 'glow' ? ` filter="url(#tgTextGlow)"` : '';
 
   if (settings.textStyle === 'shadow') {
     const off = Math.max(2.5, fontSize * 0.032);
@@ -4244,9 +5148,36 @@ export function buildGardenSVG(
       lines.push(`<text x="${(l.x + l.recoilX + off).toFixed(1)}" y="${(l.y + l.recoilY + off * 0.85).toFixed(1)}">${esc(l.char)}</text>`);
     }
     lines.push(`</g>`);
+  } else if (settings.textStyle === 'emboss') {
+    lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="#FFFFFF" opacity="${isLightBg ? '0.78' : '0.28'}">`);
+    for (const l of letters) {
+      if (l.char === ' ' || l.status !== 'active') continue;
+      lines.push(`<text x="${(l.x + l.recoilX - 1.8).toFixed(1)}" y="${(l.y + l.recoilY - 1.8).toFixed(1)}">${esc(l.char)}</text>`);
+    }
+    lines.push(`</g>`);
+    lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="#000000" opacity="${isLightBg ? '0.20' : '0.58'}">`);
+    for (const l of letters) {
+      if (l.char === ' ' || l.status !== 'active') continue;
+      lines.push(`<text x="${(l.x + l.recoilX + 1.8).toFixed(1)}" y="${(l.y + l.recoilY + 1.8).toFixed(1)}">${esc(l.char)}</text>`);
+    }
+    lines.push(`</g>`);
+  } else if (settings.textStyle === 'prism') {
+    const sw = Math.max(1.2, fontSize * 0.018).toFixed(1);
+    lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="none" stroke="#7CE8FF" stroke-width="${sw}" opacity="0.40">`);
+    for (const l of letters) {
+      if (l.char === ' ' || l.status !== 'active') continue;
+      lines.push(`<text x="${(l.x + l.recoilX - 1.4).toFixed(1)}" y="${(l.y + l.recoilY - 0.7).toFixed(1)}">${esc(l.char)}</text>`);
+    }
+    lines.push(`</g>`);
+    lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="none" stroke="${palette.flower}" stroke-width="${sw}" opacity="0.34">`);
+    for (const l of letters) {
+      if (l.char === ' ' || l.status !== 'active') continue;
+      lines.push(`<text x="${(l.x + l.recoilX + 1.4).toFixed(1)}" y="${(l.y + l.recoilY + 0.7).toFixed(1)}">${esc(l.char)}</text>`);
+    }
+    lines.push(`</g>`);
   }
 
-  lines.push(`<g class="tg-type" font-size="${fontSize.toFixed(1)}" fill="${textFill}"${textStroke}>`);
+  lines.push(`<g data-layer="typography" class="tg-type" font-size="${fontSize.toFixed(1)}" fill="${textFill}"${textStroke}${textFilter}>`);
   for (const l of letters) {
     if (l.char === ' ' || l.status !== 'active') continue;
     lines.push(`<text x="${(l.x + l.recoilX).toFixed(1)}" y="${(l.y + l.recoilY).toFixed(1)}">${esc(l.char)}</text>`);
@@ -4261,7 +5192,24 @@ export function buildGardenSVG(
     );
   }
 
-  lines.push(`<g>${frontSvg.join('')}</g>`);
+  // Subtle glowing pollen motes floating around blossoms when ambient glow is enabled
+  if (settings.glow > 0.1 && moteAnchors.length > 0) {
+    const moteParts: string[] = [];
+    for (let mi = 0; mi < Math.min(12, moteAnchors.length); mi++) {
+      const m = moteAnchors[mi];
+      const ox = Math.sin(mi * 2.4 + 0.7) * fontSize * 0.28;
+      const oy = -Math.abs(Math.cos(mi * 1.9)) * fontSize * 0.26 - fontSize * 0.06;
+      const mr = Math.max(1.5, fontSize * (0.011 + (mi % 3) * 0.004));
+      const mc = mi % 2 === 0 ? palette.line : palette.flower;
+      moteParts.push(
+        `<circle cx="${(m.x + ox).toFixed(1)}" cy="${(m.y + oy).toFixed(1)}" r="${(mr * 2.8).toFixed(1)}" fill="${mc}" opacity="${(0.14 * settings.glow).toFixed(2)}"/>` +
+          `<circle cx="${(m.x + ox).toFixed(1)}" cy="${(m.y + oy).toFixed(1)}" r="${mr.toFixed(1)}" fill="${mc}" opacity="${(0.55 * settings.glow).toFixed(2)}"/>`
+      );
+    }
+    frontSvg.push(`<g data-layer="pollen-motes">${moteParts.join('')}</g>`);
+  }
+
+  lines.push(`<g data-layer="front-botanicals">${frontSvg.join('')}</g>`);
   lines.push(`</svg>`);
   return lines.join('\n');
 }

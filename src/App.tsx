@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { GardenLoader } from './components/GardenLoader';
 import { LiquidControls, type AppMode } from './components/LiquidControls';
-import { PosterStudio } from './components/PosterStudio';
 import { SpeedTypingBar } from './components/SpeedTypingBar';
 import {
   TypeGardenCanvas,
@@ -15,6 +14,12 @@ import {
 } from './engine/gardenLogic';
 import { PALETTES, getGlassTheme } from './engine/palettes';
 import {
+  clearUserPreferences,
+  loadUserPreferences,
+  saveUserPreferences,
+} from './engine/settingsStorage';
+import { soundEngine } from './engine/soundEngine';
+import {
   applySpeedCharacter,
   createSpeedSession,
   fetchRandomSentence,
@@ -23,13 +28,21 @@ import {
   type SpeedTypingSession,
 } from './engine/speedTyping';
 import { buildStandaloneHtml } from './engine/standaloneHtml';
+import type { ExportFormatId } from './engine/exportFormats';
+
+const PosterStudio = lazy(() =>
+  import('./components/PosterStudio').then((m) => ({ default: m.PosterStudio }))
+);
 
 export default function App() {
+  const initialPrefs = useMemo(() => loadUserPreferences(), []);
   const [mode, setMode] = useState<AppMode>('type');
-  const [paletteIndex, setPaletteIndex] = useState(0);
+  const [wateringMode, setWateringMode] = useState(false);
+  const [paletteIndex, setPaletteIndex] = useState<number>(initialPrefs.paletteIndex);
+  const [soundMuted, setSoundMuted] = useState<boolean>(initialPrefs.soundMuted);
   const [tuneOpen, setTuneOpen] = useState(false);
   const [posterText, setPosterText] = useState('in bloom');
-  const [settings, setSettings] = useState<GardenSettings>(DEFAULT_GARDEN_SETTINGS);
+  const [settings, setSettings] = useState<GardenSettings>(initialPrefs.settings);
 
   const skipOnBoot =
     typeof window !== 'undefined' &&
@@ -39,6 +52,16 @@ export default function App() {
   const [userSkipped, setUserSkipped] = useState(skipOnBoot);
 
   const showLoader = !userSkipped && !(fontsReady && showcaseDone);
+
+  // Sync mute state into Web Audio sound engine immediately and on changes
+  useEffect(() => {
+    soundEngine.setMuted(soundMuted);
+  }, [soundMuted]);
+
+  // Persist user settings, color theme, and sound preference automatically
+  useEffect(() => {
+    saveUserPreferences({ settings, paletteIndex, soundMuted });
+  }, [settings, paletteIndex, soundMuted]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -69,9 +92,9 @@ export default function App() {
 
   useEffect(() => {
     if (skipOnBoot) return;
-    const fontFallback = window.setTimeout(() => setFontsReady(true), 1200);
-    // Let the looping Typing / Garden rose bloom & wither showcase play gracefully before revealing studio
-    const showcaseTimer = window.setTimeout(() => setShowcaseDone(true), 3200);
+    const fontFallback = window.setTimeout(() => setFontsReady(true), 650);
+    // Crisp, fast boot showcase so studio opens promptly
+    const showcaseTimer = window.setTimeout(() => setShowcaseDone(true), 1350);
     const onFirstKey = () => setUserSkipped(true);
     window.addEventListener('keydown', onFirstKey, { once: true });
     return () => {
@@ -96,9 +119,12 @@ export default function App() {
     });
   }, []);
 
-  // Warm a live quote in the background on app boot so entering Speed mode is instant & fresh
+  // Warm a live quote in the background on idle so entering Speed mode is instant without delaying first paint
   useEffect(() => {
-    warmNextQuote(speedSessionRef.current.sentence);
+    const tid = window.setTimeout(() => {
+      warmNextQuote(speedSessionRef.current.sentence);
+    }, 900);
+    return () => window.clearTimeout(tid);
   }, [warmNextQuote]);
 
   const typeCanvasRef = useRef<TypeGardenCanvasHandle | null>(null);
@@ -107,6 +133,31 @@ export default function App() {
 
   const handleSettingsChange = useCallback((patch: Partial<GardenSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handlePaletteChange = useCallback((idx: number) => {
+    soundEngine.playUiTick();
+    setPaletteIndex(idx);
+  }, []);
+
+  const handleToggleSoundMute = useCallback(() => {
+    setSoundMuted((prev) => {
+      const next = !prev;
+      soundEngine.setMuted(next);
+      if (!next) {
+        soundEngine.playUiTick();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleResetDefaults = useCallback(() => {
+    clearUserPreferences();
+    setSettings({ ...DEFAULT_GARDEN_SETTINGS });
+    setPaletteIndex(0);
+    setSoundMuted(false);
+    soundEngine.setMuted(false);
+    soundEngine.playUiTick();
   }, []);
 
   const startFreshSpeedSentence = useCallback(
@@ -157,6 +208,10 @@ export default function App() {
   const handleModeChange = useCallback(
     (nextMode: AppMode) => {
       if (nextMode === mode) return;
+      soundEngine.playUiTick();
+      if (nextMode !== 'type') {
+        setWateringMode(false);
+      }
 
       if (nextMode === 'poster') {
         if (mode === 'type') {
@@ -189,6 +244,17 @@ export default function App() {
     [mode, startFreshSpeedSentence]
   );
 
+  useEffect(() => {
+    if (!wateringMode) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWateringMode(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [wateringMode]);
+
   const handleSpeedKey = useCallback(
     (key: string) => {
       const current = speedSessionRef.current;
@@ -215,7 +281,7 @@ export default function App() {
 
         if (result.acceptedChar !== null) {
           if (result.isSpaceCut) {
-            typeCanvasRef.current?.spaceCut();
+            typeCanvasRef.current?.insertSpace();
           } else {
             typeCanvasRef.current?.typeChar(result.acceptedChar);
           }
@@ -228,7 +294,8 @@ export default function App() {
     [startFreshSpeedSentence]
   );
 
-  const handleExportHTML = useCallback(() => {
+  const handleExportHTML = useCallback((formatId: ExportFormatId = 'canvas') => {
+    soundEngine.playUiTick();
     const currentText =
       mode === 'poster'
         ? posterText.trim() || 'in bloom'
@@ -244,12 +311,16 @@ export default function App() {
       density: settings.density,
       vinesEnabled: settings.vinesEnabled,
       vineLength: settings.vineLength,
+      boil: settings.boil,
+      boilStrength: settings.boilStrength,
+      formatId,
     });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.style.display = 'none';
-    link.download = 'type-garden-embed.html';
+    const slug = formatId === 'canvas' ? 'embed' : formatId.replace(':', 'x');
+    link.download = `type-garden-${slug}.html`;
     link.href = url;
     document.body.appendChild(link);
     link.click();
@@ -263,12 +334,27 @@ export default function App() {
     () => startFreshSpeedSentence(speedSessionRef.current.sentence),
     [startFreshSpeedSentence]
   );
-  const handleFocusInput = useCallback(() => typeCanvasRef.current?.focusInput(), []);
-  const handleToggleTune = useCallback(() => setTuneOpen((o) => !o), []);
+  const handleFocusInput = useCallback(() => {
+    setWateringMode(false);
+    typeCanvasRef.current?.focusInput();
+  }, []);
+  const handleToggleWatering = useCallback(() => {
+    soundEngine.playUiTick();
+    setWateringMode((w) => !w);
+  }, []);
+  const handleToggleTune = useCallback(() => {
+    soundEngine.playUiTick();
+    setTuneOpen((o) => !o);
+  }, []);
   const handleCloseTune = useCallback(() => setTuneOpen(false), []);
-  const handleExportPNG = useCallback(() => typeCanvasRef.current?.exportPNG(), []);
-  const handleExportSVG = useCallback(() => typeCanvasRef.current?.exportSVG(), []);
-  const handleMobileCut = useCallback(() => typeCanvasRef.current?.spaceCut(), []);
+  const handleExportPNG = useCallback((formatId: ExportFormatId = 'canvas') => {
+    soundEngine.playUiTick();
+    typeCanvasRef.current?.exportPNG(formatId);
+  }, []);
+  const handleExportSVG = useCallback((formatId: ExportFormatId = 'canvas') => {
+    soundEngine.playUiTick();
+    typeCanvasRef.current?.exportSVG(formatId);
+  }, []);
   const handleMobileWither = useCallback(() => typeCanvasRef.current?.backspaceWither(), []);
   const handleMobileClear = useCallback(() => typeCanvasRef.current?.enterClear(), []);
 
@@ -281,6 +367,7 @@ export default function App() {
         palette={palette}
         settings={settings}
         mode={mode}
+        wateringMode={wateringMode && mode === 'type'}
         paused={showLoader}
         speedSentence={mode === 'speed' ? speedSession.sentence : undefined}
         onSpeedKey={handleSpeedKey}
@@ -308,16 +395,18 @@ export default function App() {
 
       <AnimatePresence>
         {mode === 'poster' && (
-          <PosterStudio
-            text={posterText}
-            onTextChange={setPosterText}
-            paletteIndex={paletteIndex}
-            onPaletteChange={setPaletteIndex}
-            palette={palette}
-            glass={glass}
-            settings={settings}
-            onSettingsChange={handleSettingsChange}
-          />
+          <Suspense fallback={null}>
+            <PosterStudio
+              text={posterText}
+              onTextChange={setPosterText}
+              paletteIndex={paletteIndex}
+              onPaletteChange={handlePaletteChange}
+              palette={palette}
+              glass={glass}
+              settings={settings}
+              onSettingsChange={handleSettingsChange}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
@@ -325,7 +414,7 @@ export default function App() {
         mode={mode}
         onModeChange={handleModeChange}
         paletteIndex={paletteIndex}
-        onPaletteChange={setPaletteIndex}
+        onPaletteChange={handlePaletteChange}
         palette={palette}
         glass={glass}
         settings={settings}
@@ -333,11 +422,15 @@ export default function App() {
         tuneOpen={tuneOpen}
         onToggleTune={handleToggleTune}
         onCloseTune={handleCloseTune}
+        soundMuted={soundMuted}
+        onToggleSoundMute={handleToggleSoundMute}
+        onResetDefaults={handleResetDefaults}
+        wateringMode={wateringMode && mode === 'type'}
+        onToggleWatering={handleToggleWatering}
         onExportPNG={handleExportPNG}
         onExportSVG={handleExportSVG}
         onExportHTML={handleExportHTML}
         onFocusKeyboard={handleFocusInput}
-        onMobileCut={handleMobileCut}
         onMobileWither={handleMobileWither}
         onMobileClear={handleMobileClear}
       />

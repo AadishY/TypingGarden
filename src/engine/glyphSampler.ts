@@ -15,12 +15,31 @@ import { splitSentenceIntoLines } from './speedTyping';
 export const DISPLAY_FONT = '"Cormorant Garamond", Georgia, "Times New Roman", serif';
 
 export class GlyphContourCache {
+  private static readonly MAX_ENTRIES = 160;
   private cache = new Map<string, AnchorPoint[]>();
   private offscreen: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
 
   clear(): void {
     this.cache.clear();
+  }
+
+  dispose(): void {
+    this.cache.clear();
+    if (this.offscreen) {
+      this.offscreen.width = 0;
+      this.offscreen.height = 0;
+      this.offscreen = null;
+    }
+    this.ctx = null;
+  }
+
+  private setEntry(key: string, value: AnchorPoint[]): void {
+    if (this.cache.size >= GlyphContourCache.MAX_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    this.cache.set(key, value);
   }
 
   getAnchors(
@@ -31,11 +50,15 @@ export class GlyphContourCache {
     if (char === ' ') return [];
     const cacheKey = `${fontId}:${italic ? 1 : 0}:${char}`;
     const hit = this.cache.get(cacheKey);
-    if (hit) return hit;
+    if (hit) {
+      this.cache.delete(cacheKey);
+      this.cache.set(cacheKey, hit);
+      return hit;
+    }
 
     if (typeof document === 'undefined') {
       const fb = fallbackAnchorsForChar(char);
-      this.cache.set(cacheKey, fb);
+      this.setEntry(cacheKey, fb);
       return fb;
     }
 
@@ -95,7 +118,7 @@ export class GlyphContourCache {
 
     if (edgePoints.length < 4) {
       const fb = fallbackAnchorsForChar(char);
-      this.cache.set(cacheKey, fb);
+      this.setEntry(cacheKey, fb);
       return fb;
     }
 
@@ -107,7 +130,7 @@ export class GlyphContourCache {
       sampled.push(edgePoints[clamp(idx, 0, edgePoints.length - 1)]);
     }
 
-    this.cache.set(cacheKey, sampled);
+    this.setEntry(cacheKey, sampled);
     return sampled;
   }
 }
@@ -144,13 +167,14 @@ export function computeGardenLayout(
   italic = false
 ): LayoutResult {
   const isNarrow = width < 640;
+  const isTablet = !isNarrow && width < 1024;
   const insets: SafeInsets = safeInsets ?? (
     isSquarePoster
       ? { top: height * 0.14, bottom: height * 0.14, horizontal: width * 0.12 }
       : {
-          top: isNarrow ? 78 : 96,
-          bottom: isNarrow ? 168 : 112,
-          horizontal: isNarrow ? 24 : Math.max(56, width * 0.10),
+          top: isNarrow ? 76 : isTablet ? 88 : 96,
+          bottom: isNarrow ? 164 : isTablet ? 124 : 112,
+          horizontal: isNarrow ? 22 : isTablet ? Math.max(40, width * 0.075) : Math.max(56, width * 0.10),
         }
   );
 

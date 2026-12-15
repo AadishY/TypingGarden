@@ -8,12 +8,15 @@ import {
   Download,
   FileImage,
   Keyboard,
-  Scissors,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { WateringCanIcon } from './WateringCanIcon';
 import {
   FLOWER_STYLES,
   FONT_OPTIONS,
@@ -24,9 +27,14 @@ import {
   type GardenPalette,
   type GlassThemeTokens,
   type TextRenderStyle,
+  preloadAllGoogleFonts,
   relativeLuminance,
 } from '../engine/palettes';
 import type { GardenSettings } from '../engine/gardenLogic';
+import {
+  EXPORT_FORMAT_PRESETS,
+  type ExportFormatId,
+} from '../engine/exportFormats';
 
 export type AppMode = 'type' | 'speed' | 'poster';
 
@@ -42,11 +50,15 @@ interface LiquidControlsProps {
   tuneOpen: boolean;
   onToggleTune: () => void;
   onCloseTune: () => void;
-  onExportPNG: () => void;
-  onExportSVG: () => void;
-  onExportHTML: () => void;
+  soundMuted: boolean;
+  onToggleSoundMute: () => void;
+  onResetDefaults: () => void;
+  wateringMode: boolean;
+  onToggleWatering: () => void;
+  onExportPNG: (formatId: ExportFormatId) => void;
+  onExportSVG: (formatId: ExportFormatId) => void;
+  onExportHTML: (formatId: ExportFormatId) => void;
   onFocusKeyboard: () => void;
-  onMobileCut: () => void;
   onMobileWither: () => void;
   onMobileClear: () => void;
 }
@@ -65,17 +77,22 @@ export const LiquidControls = memo(function LiquidControls({
   tuneOpen,
   onToggleTune,
   onCloseTune,
+  soundMuted,
+  onToggleSoundMute,
+  onResetDefaults,
+  wateringMode,
+  onToggleWatering,
   onExportPNG,
   onExportSVG,
   onExportHTML,
   onFocusKeyboard,
-  onMobileCut,
   onMobileWither,
   onMobileClear,
 }: LiquidControlsProps) {
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState(false);
   const [fontsExpanded, setFontsExpanded] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormatId>('canvas');
 
   const glassVars = useMemo<CSSProperties>(
     () => ({
@@ -105,6 +122,9 @@ export const LiquidControls = memo(function LiquidControls({
   const handleToggleTuneClick = () => {
     setDownloadOpen(false);
     setThemesOpen(false);
+    if (!tuneOpen) {
+      preloadAllGoogleFonts();
+    }
     onToggleTune();
   };
 
@@ -142,49 +162,75 @@ export const LiquidControls = memo(function LiquidControls({
         <span className="font-medium">AadishY</span>
       </a>
 
-      {/* Top-right Frosted Glass Mode Switcher */}
-      <div
-        className="fixed top-3 right-3 z-30 flex items-center gap-0.5 rounded-full border p-0.5 liquid-glass sm:top-4 sm:right-4 sm:p-1"
-        style={glassVars}
-        role="tablist"
-        aria-label="Workspace mode"
-      >
-        {modes.map((m) => {
-          const active = mode === m.id;
-          const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
-          return (
-            <button
-              key={m.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={(e) => {
-                e.stopPropagation();
-                setDownloadOpen(false);
-                onModeChange(m.id);
-              }}
-              className="relative z-10 cursor-pointer rounded-full px-2.5 py-1 text-[11px] tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:py-1.5 sm:text-xs"
-              style={{
-                color: active ? activeText : glass.textMuted,
-              }}
-            >
-              {active && (
-                <motion.span
-                  layoutId="tg-mode-pill"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="absolute inset-0 -z-10 rounded-full transition-[background-color,box-shadow] duration-500 ease-out"
-                  style={{
-                    backgroundColor: glass.surfaceActive,
-                    boxShadow: glass.isLightBg
-                      ? '0 2px 10px rgba(0,0,0,0.12)'
-                      : '0 2px 12px rgba(0,0,0,0.22)',
-                  }}
-                />
-              )}
-              {m.label}
-            </button>
-          );
-        })}
+      {/* Top-right Sound Mute Button (before Mode Switcher) + Frosted Glass Mode Switcher */}
+      <div className="fixed top-3 right-3 z-30 flex items-center gap-1.5 sm:top-4 sm:right-4 sm:gap-2">
+        <button
+          type="button"
+          data-testid="sound-mute-toggle"
+          aria-label={soundMuted ? 'Unmute garden sounds' : 'Mute garden sounds'}
+          aria-pressed={soundMuted}
+          title={soundMuted ? 'Unmute sounds' : 'Mute all sounds'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSoundMute();
+          }}
+          className="liquid-glass liquid-glass-button flex h-[30px] w-[30px] shrink-0 cursor-pointer items-center justify-center rounded-full border sm:h-[36px] sm:w-[36px]"
+          style={{
+            ...glassVars,
+            color: soundMuted ? glass.textMuted : glass.textPrimary,
+            opacity: soundMuted ? 0.78 : 1,
+          }}
+        >
+          {soundMuted ? (
+            <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+          ) : (
+            <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+          )}
+        </button>
+
+        <div
+          className="flex items-center gap-0.5 rounded-full border p-0.5 liquid-glass sm:p-1"
+          style={glassVars}
+          role="tablist"
+          aria-label="Workspace mode"
+        >
+          {modes.map((m) => {
+            const active = mode === m.id;
+            const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDownloadOpen(false);
+                  onModeChange(m.id);
+                }}
+                className="relative z-10 cursor-pointer rounded-full px-2.5 py-1 text-[11px] tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-4 sm:py-1.5 sm:text-xs"
+                style={{
+                  color: active ? activeText : glass.textMuted,
+                }}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="tg-mode-pill"
+                    transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                    className="absolute inset-0 -z-10 rounded-full transition-[background-color,box-shadow] duration-500 ease-out"
+                    style={{
+                      backgroundColor: glass.surfaceActive,
+                      boxShadow: glass.isLightBg
+                        ? '0 2px 10px rgba(0,0,0,0.12)'
+                        : '0 2px 12px rgba(0,0,0,0.22)',
+                    }}
+                  />
+                )}
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Type & Speed Mode Bottom Bar + Floating Popovers */}
@@ -194,10 +240,10 @@ export const LiquidControls = memo(function LiquidControls({
           <AnimatePresence>
             {tuneOpen && (
               <motion.aside
-                initial={{ opacity: 0, y: 10, scale: 0.975 }}
+                initial={{ opacity: 0, y: 12, scale: 0.965 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 6, scale: 0.985 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, y: 8, scale: 0.975 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }}
                 onClick={(e) => e.stopPropagation()}
                 aria-label="Garden tuning"
                 className="tg-scroll fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-196px)] w-[min(368px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[72vh] sm:p-5"
@@ -457,7 +503,7 @@ export const LiquidControls = memo(function LiquidControls({
                     <input
                       type="range"
                       min={0.5}
-                      max={1.5}
+                      max={2.5}
                       step={0.1}
                       value={settings.density}
                       onChange={(e) => onSettingsChange({ density: parseFloat(e.target.value) })}
@@ -481,112 +527,254 @@ export const LiquidControls = memo(function LiquidControls({
                     />
                   </label>
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span style={{ color: glass.textMuted }}>Line boil motion</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.boil}
-                      aria-label="Toggle line boil motion"
-                      onClick={() => onSettingsChange({ boil: !settings.boil })}
-                      className="liquid-glass-button cursor-pointer rounded-full border px-3 py-1 text-[11px]"
-                      style={{
-                        borderColor: settings.boil ? glass.borderStrong : glass.border,
-                        backgroundColor: settings.boil ? palette.flower : 'transparent',
-                        color: settings.boil
-                          ? relativeLuminance(palette.flower) > 0.45
-                            ? '#111111'
-                            : '#FFFFFF'
-                          : glass.textMuted,
-                      }}
-                    >
-                      {settings.boil ? 'On' : 'Off'}
-                    </button>
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span style={{ color: glass.textMuted }}>Line boil motion</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.boil}
+                        aria-label="Toggle line boil motion"
+                        onClick={() => onSettingsChange({ boil: !settings.boil })}
+                        className="liquid-glass-button cursor-pointer rounded-full border px-3 py-1 text-[11px]"
+                        style={{
+                          borderColor: settings.boil ? glass.borderStrong : glass.border,
+                          backgroundColor: settings.boil ? palette.flower : 'transparent',
+                          color: settings.boil
+                            ? relativeLuminance(palette.flower) > 0.45
+                              ? '#111111'
+                              : '#FFFFFF'
+                            : glass.textMuted,
+                        }}
+                      >
+                        {settings.boil ? 'On' : 'Off'}
+                      </button>
+                    </div>
+
+                    <AnimatePresence initial={false}>
+                      {settings.boil && (
+                        <motion.label
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                          className="block overflow-hidden pt-0.5"
+                        >
+                          <div className="mb-1.5 flex items-center justify-between">
+                            <span style={{ color: glass.textMuted }}>Boil strength</span>
+                            <span className="tabular-nums">
+                              {Math.round((settings.boilStrength ?? 0.4) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={2.0}
+                            step={0.05}
+                            aria-label="Line boil strength"
+                            value={settings.boilStrength ?? 0.4}
+                            onChange={(e) =>
+                              onSettingsChange({ boilStrength: parseFloat(e.target.value) })
+                            }
+                            className="tg-slider w-full"
+                          />
+                        </motion.label>
+                      )}
+                    </AnimatePresence>
                   </div>
+                </div>
+
+                {/* Reset all Tune & Theme preferences back to defaults */}
+                <div
+                  className="mt-4 border-t pt-3.5"
+                  style={{ borderColor: glass.border }}
+                >
+                  <button
+                    type="button"
+                    data-testid="tune-reset-button"
+                    onClick={onResetDefaults}
+                    className="liquid-glass-button flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-[11.5px] font-medium tracking-[0.03em]"
+                    style={{
+                      borderColor: glass.border,
+                      backgroundColor: 'transparent',
+                      color: glass.textMuted,
+                    }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset defaults</span>
+                  </button>
                 </div>
               </motion.aside>
             )}
           </AnimatePresence>
 
-          {/* Consolidated Download Popover (Type Mode Only) */}
+          {/* Consolidated Multi-Format Download Studio Popover (Type Mode Only) */}
           <AnimatePresence>
-            {mode === 'type' && downloadOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: 8, scale: 0.975 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 6, scale: 0.985 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                onClick={(e) => e.stopPropagation()}
-                role="menu"
-                aria-label="Download options"
-                className="fixed right-3 bottom-[118px] z-30 w-56 rounded-3xl border p-2 liquid-glass sm:right-6 sm:bottom-20"
-                style={glassVars}
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDownloadOpen(false);
-                    onExportPNG();
-                  }}
-                  className="liquid-glass-button flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2.5 text-left text-xs hover:bg-white/10"
-                >
-                  <FileImage className="h-4 w-4 shrink-0 opacity-80" />
-                  <div>
-                    <div className="font-medium">PNG image</div>
-                    <div className="text-[10px]" style={{ color: glass.textMuted }}>
-                      High-res garden still
-                    </div>
-                  </div>
-                </button>
+            {mode === 'type' && downloadOpen && (() => {
+              const selectedPreset =
+                EXPORT_FORMAT_PRESETS.find((p) => p.id === exportFormat) ??
+                EXPORT_FORMAT_PRESETS[0];
+              const activeText = glass.isLightBg ? '#FFFFFF' : '#0A0A0A';
+              const activeSub = glass.isLightBg
+                ? 'rgba(255,255,255,0.82)'
+                : 'rgba(10,10,10,0.74)';
+              const sizeCaption =
+                selectedPreset.id === 'canvas'
+                  ? 'Matches viewport'
+                  : `${selectedPreset.exportW} × ${selectedPreset.exportH}`;
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDownloadOpen(false);
-                    onExportSVG();
-                  }}
-                  className="liquid-glass-button mt-1 flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2.5 text-left text-xs hover:bg-white/10"
+              return (
+                <motion.div
+                  initial={{ opacity: 0, y: 12, scale: 0.965 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 8, scale: 0.975 }}
+                  transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }}
+                  onClick={(e) => e.stopPropagation()}
+                  role="menu"
+                  aria-label="Download options"
+                  data-testid="download-popover"
+                  className="fixed right-3 bottom-[118px] left-3 z-30 mx-auto w-[min(316px,calc(100vw-24px))] rounded-3xl border p-3.5 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0"
+                  style={glassVars}
                 >
-                  <Sparkles className="h-4 w-4 shrink-0 opacity-80" />
-                  <div>
-                    <div className="font-medium">SVG vector</div>
-                    <div className="text-[10px]" style={{ color: glass.textMuted }}>
-                      Scalable botanical paths
-                    </div>
+                  <div className="mb-2.5 flex items-center justify-between px-0.5">
+                    <span className="font-display text-[15px] font-bold tracking-tight">
+                      Export frame
+                    </span>
+                    <span
+                      className="text-[10px] tabular-nums"
+                      style={{ color: glass.textMuted }}
+                    >
+                      {sizeCaption}
+                    </span>
                   </div>
-                </button>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setDownloadOpen(false);
-                    onExportHTML();
-                  }}
-                  className="liquid-glass-button mt-1 flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2.5 text-left text-xs hover:bg-white/10"
-                >
-                  <Code2 className="h-4 w-4 shrink-0 opacity-80" />
-                  <div>
-                    <div className="font-medium">Embeddable HTML</div>
-                    <div className="text-[10px]" style={{ color: glass.textMuted }}>
-                      Clean interactive site widget
-                    </div>
+                  {/* Aspect Ratio / Format Picker (refits typography & stems cleanly to any ratio) */}
+                  <div
+                    role="group"
+                    aria-label="Export aspect ratio"
+                    className="mb-3 grid grid-cols-4 gap-1.5"
+                  >
+                    {EXPORT_FORMAT_PRESETS.map((preset) => {
+                      const active = exportFormat === preset.id;
+                      const maxBox = 14;
+                      const ratio = preset.aspectW / preset.aspectH;
+                      const boxW =
+                        ratio >= 1 ? maxBox : Math.max(6, Math.round(maxBox * ratio));
+                      const boxH =
+                        ratio <= 1 ? maxBox : Math.max(6, Math.round(maxBox / ratio));
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`export-format-${preset.id.replace(':', 'x')}`}
+                          aria-pressed={active}
+                          onClick={() => setExportFormat(preset.id)}
+                          className="liquid-glass-button flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-center"
+                          style={{
+                            borderColor: active ? glass.borderStrong : glass.border,
+                            backgroundColor: active ? glass.surfaceActive : 'transparent',
+                            color: active ? activeText : glass.textPrimary,
+                          }}
+                        >
+                          <span className="flex h-4 items-center justify-center">
+                            <span
+                              aria-hidden="true"
+                              className="block rounded-[2.5px] border-[1.4px]"
+                              style={{
+                                width: `${boxW}px`,
+                                height: `${boxH}px`,
+                                borderColor: active ? activeText : glass.textMuted,
+                              }}
+                            />
+                          </span>
+                          <span className="text-[10.5px] font-medium leading-none">
+                            {preset.label}
+                          </span>
+                          <span
+                            className="text-[8.5px] leading-none truncate max-w-full"
+                            style={{ color: active ? activeSub : glass.textMuted }}
+                          >
+                            {preset.subtitle}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
-                </button>
-              </motion.div>
-            )}
+
+                  <div
+                    className="space-y-1 border-t pt-2.5"
+                    style={{ borderColor: glass.border }}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="export-png-button"
+                      onClick={() => {
+                        setDownloadOpen(false);
+                        onExportPNG(exportFormat);
+                      }}
+                      className="liquid-glass-button flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2 text-left text-xs hover:bg-white/10"
+                    >
+                      <FileImage className="h-4 w-4 shrink-0 opacity-80" />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium">PNG image</div>
+                        <div className="text-[10px] truncate" style={{ color: glass.textMuted }}>
+                          Retina still · {selectedPreset.label} fitted
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="export-svg-button"
+                      onClick={() => {
+                        setDownloadOpen(false);
+                        onExportSVG(exportFormat);
+                      }}
+                      className="liquid-glass-button flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2 text-left text-xs hover:bg-white/10"
+                    >
+                      <Sparkles className="h-4 w-4 shrink-0 opacity-80" />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium">SVG vector</div>
+                        <div className="text-[10px] truncate" style={{ color: glass.textMuted }}>
+                          Crisp Bézier paths · {selectedPreset.label}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="export-html-button"
+                      onClick={() => {
+                        setDownloadOpen(false);
+                        onExportHTML(exportFormat);
+                      }}
+                      className="liquid-glass-button flex w-full cursor-pointer items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2 text-left text-xs hover:bg-white/10"
+                    >
+                      <Code2 className="h-4 w-4 shrink-0 opacity-80" />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium">Embeddable HTML</div>
+                        <div className="text-[10px] truncate" style={{ color: glass.textMuted }}>
+                          Interactive widget · {selectedPreset.label}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            })()}
           </AnimatePresence>
 
           {/* Expandable Up-Arrow Theme Color Gallery (All 33 Refined Palettes) */}
           <AnimatePresence>
             {themesOpen && (
               <motion.aside
-                initial={{ opacity: 0, y: 10, scale: 0.975 }}
+                initial={{ opacity: 0, y: 12, scale: 0.965 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 6, scale: 0.985 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                exit={{ opacity: 0, y: 8, scale: 0.975 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.85 }}
                 onClick={(e) => e.stopPropagation()}
                 aria-label="All color themes"
                 className="tg-scroll fixed right-3 bottom-[118px] left-3 z-30 mx-auto max-h-[calc(100dvh-210px)] w-[min(400px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-3xl border p-4 liquid-glass sm:left-auto sm:right-6 sm:bottom-20 sm:mx-0 sm:max-h-[60vh]"
@@ -691,12 +879,33 @@ export const LiquidControls = memo(function LiquidControls({
                 >
                   <button
                     type="button"
-                    aria-label="Cut stems"
-                    onClick={onMobileCut}
+                    data-testid="watering-toggle-mobile"
+                    aria-label={wateringMode ? 'Cancel watering' : 'Water garden'}
+                    aria-pressed={wateringMode}
+                    title={wateringMode ? 'Cancel watering' : 'Water garden'}
+                    onClick={onToggleWatering}
                     className="liquid-glass-button flex h-9 w-9 items-center justify-center rounded-full"
-                    style={{ color: glass.textPrimary }}
+                    style={
+                      wateringMode
+                        ? {
+                            backgroundColor: glass.isLightBg
+                              ? 'rgba(14, 165, 233, 0.20)'
+                              : 'rgba(125, 211, 252, 0.24)',
+                            color: glass.isLightBg ? '#0369A1' : '#E0F2FE',
+                            boxShadow: `inset 0 0 0 1px ${
+                              glass.isLightBg
+                                ? 'rgba(14, 165, 233, 0.48)'
+                                : 'rgba(125, 211, 252, 0.55)'
+                            }`,
+                          }
+                        : { color: glass.textPrimary }
+                    }
                   >
-                    <Scissors className="h-3.5 w-3.5" />
+                    {wateringMode ? (
+                      <X className="h-3.5 w-3.5" />
+                    ) : (
+                      <WateringCanIcon size={17} />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -720,29 +929,71 @@ export const LiquidControls = memo(function LiquidControls({
               )}
             </div>
 
-            {/* Desktop unboxed typographic interaction hints */}
-            <div
-              className="hidden items-center gap-2.5 text-xs tracking-[0.04em] transition-colors duration-500 lg:flex"
-              style={{ color: glass.textMuted }}
-            >
-              {mode === 'speed' ? (
-                <>
-                  <span>type the sentence</span>
-                  <span aria-hidden="true">·</span>
-                  <span>enter for next</span>
-                </>
-              ) : (
-                <>
-                  <span>type to grow</span>
-                  <span aria-hidden="true">·</span>
-                  <span>double-tap blooms</span>
-                  <span aria-hidden="true">·</span>
-                  <span>space cuts</span>
-                  <span aria-hidden="true">·</span>
-                  <span>backspace withers</span>
-                  <span aria-hidden="true">·</span>
-                  <span>enter clears</span>
-                </>
+            {/* Desktop unboxed typographic interaction hints + Watering Can tool right after bottom text */}
+            <div className="hidden items-center gap-3 sm:flex">
+              <div
+                className="hidden items-center gap-2.5 text-xs tracking-[0.04em] transition-colors duration-500 lg:flex"
+                style={{ color: glass.textMuted }}
+              >
+                {mode === 'speed' ? (
+                  <>
+                    <span>type the sentence</span>
+                    <span aria-hidden="true">·</span>
+                    <span>enter for next</span>
+                  </>
+                ) : (
+                  <>
+                    <span>type to grow</span>
+                    <span aria-hidden="true">·</span>
+                    <span>double-tap blooms</span>
+                    <span aria-hidden="true">·</span>
+                    <span>backspace withers</span>
+                    <span aria-hidden="true">·</span>
+                    <span>enter clears</span>
+                  </>
+                )}
+              </div>
+
+              {mode === 'type' && (
+                <button
+                  type="button"
+                  data-testid="watering-toggle-desktop"
+                  aria-label={wateringMode ? 'Cancel watering' : 'Water garden'}
+                  aria-pressed={wateringMode}
+                  title={
+                    wateringMode
+                      ? 'Cancel watering (Esc)'
+                      : 'Pour water on flowers & letters to grow more'
+                  }
+                  onClick={onToggleWatering}
+                  className="liquid-glass liquid-glass-button relative flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium tracking-[0.02em]"
+                  style={{
+                    ...glassVars,
+                    ...(wateringMode
+                      ? {
+                          backgroundColor: glass.isLightBg
+                            ? 'rgba(14, 165, 233, 0.16)'
+                            : 'rgba(125, 211, 252, 0.22)',
+                          borderColor: glass.isLightBg
+                            ? 'rgba(14, 165, 233, 0.45)'
+                            : 'rgba(125, 211, 252, 0.52)',
+                          color: glass.isLightBg ? '#0369A1' : '#E0F2FE',
+                        }
+                      : {}),
+                  }}
+                >
+                  {wateringMode ? (
+                    <>
+                      <X className="h-3.5 w-3.5" />
+                      <span>Cancel</span>
+                    </>
+                  ) : (
+                    <>
+                      <WateringCanIcon size={15} />
+                      <span>Water</span>
+                    </>
+                  )}
+                </button>
               )}
             </div>
 

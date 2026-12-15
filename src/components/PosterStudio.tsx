@@ -10,8 +10,8 @@ import {
   type PollenMote,
   type ShearSpark,
   addLetterToGarden,
+  addSpaceToGarden,
   createInitialGardenState,
-  cutStemsForNewGarden,
 } from '../engine/gardenLogic';
 import {
   GlyphContourCache,
@@ -34,9 +34,16 @@ import {
   type GlassThemeTokens,
   type MotionPreset,
   type TextRenderStyle,
+  ensureGoogleFontLoaded,
   getCanvasFont,
   interpolatePalette,
+  preloadAllGoogleFonts,
 } from '../engine/palettes';
+import {
+  EXPORT_FORMAT_PRESETS,
+  type ExportFormatId,
+  prepareExportScene,
+} from '../engine/exportFormats';
 
 interface PosterStudioProps {
   text: string;
@@ -67,6 +74,7 @@ export function PosterStudio({
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [fontsExpanded, setFontsExpanded] = useState(false);
+  const [stillFormat, setStillFormat] = useState<ExportFormatId>('1:1');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const contourCacheRef = useRef(new GlyphContourCache());
@@ -120,7 +128,7 @@ export function PosterStudio({
 
       for (const ch of phrase) {
         if (ch === ' ') {
-          gState = cutStemsForNewGarden(gState, baseTime).state;
+          gState = addSpaceToGarden(gState, baseTime).state;
         } else {
           const anchors = contourCacheRef.current.getAnchors(
             ch,
@@ -160,6 +168,8 @@ export function PosterStudio({
     };
 
     rebuild();
+    preloadAllGoogleFonts();
+    ensureGoogleFontLoaded(settingsRef.current.fontId);
 
     if (document.fonts) {
       document.fonts
@@ -387,6 +397,12 @@ export function PosterStudio({
       clearTimeout(yieldTimer);
       window.removeEventListener('resize', syncPreviewResolution);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      contourCacheRef.current.dispose();
+      loopPetalsRef.current.length = 0;
+      visitorFliesRef.current.length = 0;
+      perchesRef.current.length = 0;
+      cv.width = 0;
+      cv.height = 0;
     };
   }, []);
 
@@ -405,43 +421,105 @@ export function PosterStudio({
   const exportPosterPNG = () => {
     const cv = canvasRef.current;
     if (!cv) return;
-    let exportCanvas: HTMLCanvasElement = cv;
-    if (cv.width !== 1080 || cv.height !== 1080) {
-      const off = document.createElement('canvas');
-      off.width = 1080;
-      off.height = 1080;
-      const octx = off.getContext('2d');
-      if (octx) {
-        const preset = presetRef.current;
-        const peakPhase = preset.id === 'grow' || preset.id === 'typed' ? 0.5 : 0.25;
-        renderPosterPhase(octx, 1080, peakPhase, performance.now(), preset, false);
-        exportCanvas = off;
-      }
-    }
-    const filename = `type-garden-poster-${seed}.png`;
-    if (exportCanvas.toBlob) {
-      exportCanvas.toBlob((blob) => {
+    const measureCtx = cv.getContext('2d');
+    if (!measureCtx) return;
+
+    const now = performance.now();
+    const scene = prepareExportScene({
+      ctx: measureCtx,
+      letters: lettersRef.current,
+      stampedFlowers: [],
+      sourceWidth: 1080,
+      sourceHeight: 1080,
+      formatId: stillFormat === 'canvas' ? '1:1' : stillFormat,
+      fontId: settingsRef.current.fontId,
+      italic: settingsRef.current.italic,
+      settings: settingsRef.current,
+      now,
+    });
+
+    const off = document.createElement('canvas');
+    const scale = scene.pixelRatio;
+    off.width = Math.round(scene.width * scale);
+    off.height = Math.round(scene.height * scale);
+    const octx = off.getContext('2d');
+    if (!octx) return;
+    octx.scale(scale, scale);
+
+    renderGardenFrame({
+      ctx: octx,
+      width: scene.width,
+      height: scene.height,
+      now,
+      fontSize: scene.fontSize,
+      letters: scene.letters,
+      palette: paletteRef.current,
+      settings: { ...settingsRef.current, boil: false },
+      pointer: null,
+      petals: [],
+      motes: EMPTY_MOTES,
+      sparks: EMPTY_SPARKS,
+      butterflies: [],
+      paintBackground: true,
+    });
+
+    const filename = `type-garden-poster-${scene.fileSlug}-${scene.width}x${scene.height}.png`;
+    if (off.toBlob) {
+      off.toBlob((blob) => {
         if (blob && blob.size > 0) {
           downloadBlob(blob, filename);
-          setStatus('Saved 1080 × 1080 PNG');
+          setStatus(`Saved ${scene.width} × ${scene.height} PNG`);
         } else {
           const link = document.createElement('a');
           link.download = filename;
-          link.href = exportCanvas.toDataURL('image/png');
+          link.href = off.toDataURL('image/png');
           link.click();
-          setStatus('Saved 1080 × 1080 PNG');
+          setStatus(`Saved ${scene.width} × ${scene.height} PNG`);
         }
       }, 'image/png');
     } else {
       const link = document.createElement('a');
       link.download = filename;
-      link.href = exportCanvas.toDataURL('image/png');
+      link.href = off.toDataURL('image/png');
       link.click();
-      setStatus('Saved 1080 × 1080 PNG');
+      setStatus(`Saved ${scene.width} × ${scene.height} PNG`);
     }
   };
 
   const exportPosterSVG = () => {
+    const cv = canvasRef.current;
+    const measureCtx = cv?.getContext('2d');
+    const now = performance.now();
+    const targetFormat = stillFormat === 'canvas' ? '1:1' : stillFormat;
+
+    if (measureCtx) {
+      const scene = prepareExportScene({
+        ctx: measureCtx,
+        letters: lettersRef.current,
+        stampedFlowers: [],
+        sourceWidth: 1080,
+        sourceHeight: 1080,
+        formatId: targetFormat,
+        fontId: settingsRef.current.fontId,
+        italic: settingsRef.current.italic,
+        settings: settingsRef.current,
+        now,
+      });
+      const svg = buildGardenSVG(
+        scene.width,
+        scene.height,
+        scene.fontSize,
+        scene.letters,
+        palette,
+        settings,
+        now
+      );
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      downloadBlob(blob, `type-garden-poster-${scene.fileSlug}-${scene.width}x${scene.height}.svg`);
+      setStatus(`Saved ${scene.width} × ${scene.height} SVG`);
+      return;
+    }
+
     const svg = buildGardenSVG(
       1080,
       1080,
@@ -449,7 +527,7 @@ export function PosterStudio({
       lettersRef.current,
       palette,
       settings,
-      performance.now()
+      now
     );
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     downloadBlob(blob, `type-garden-poster-${seed}.svg`);
@@ -906,7 +984,7 @@ export function PosterStudio({
           style={{ borderColor: glass.border }}
         >
           <div className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
-            Export · 1080 × 1080
+            Loop export · 1080 × 1080
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -935,6 +1013,46 @@ export function PosterStudio({
               GIF loop
             </button>
           </div>
+
+          <div className="mt-1 flex items-center justify-between">
+            <span className="text-xs tracking-[0.06em] transition-colors duration-500" style={{ color: glass.textMuted }}>
+              Still ratio
+            </span>
+            <span className="text-[11px] tabular-nums transition-colors duration-500" style={{ color: glass.textMuted }}>
+              {(() => {
+                const preset = EXPORT_FORMAT_PRESETS.find((p) => p.id === stillFormat);
+                return preset?.exportW && preset?.exportH
+                  ? `${preset.exportW} × ${preset.exportH}`
+                  : '1080 × 1080';
+              })()}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Still export aspect ratio">
+            {EXPORT_FORMAT_PRESETS.filter((p) => p.id !== 'canvas').map((preset) => {
+              const activeRatio = stillFormat === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setStillFormat(preset.id as ExportFormatId)}
+                  aria-pressed={activeRatio}
+                  className="liquid-glass-button cursor-pointer rounded-lg border px-1.5 py-1.5 text-[11px] font-medium tracking-[0.02em]"
+                  style={{
+                    borderColor: activeRatio ? glass.borderStrong : glass.border,
+                    backgroundColor: activeRatio ? glass.surfaceActive : 'transparent',
+                    color: activeRatio
+                      ? glass.isLightBg
+                        ? '#FFFFFF'
+                        : '#0A0A0A'
+                      : glass.textMuted,
+                  }}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
